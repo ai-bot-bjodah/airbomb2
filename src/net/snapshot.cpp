@@ -67,7 +67,7 @@ std::string Encoder::encode(const Match& m, int pilot, uint32_t ack, std::vector
     w.u32(world.ticks());
     w.u32(ack);
     w.u8(unsigned(pilot + 1));
-    w.u8(unsigned(fresh) | unsigned(st.phase) << 1 | unsigned(world.config().centre) << 3);
+    w.u8(unsigned(fresh) | unsigned(st.phase) << 1 | unsigned(world.config().centre) << 3 | unsigned(world.config().walls) << 5);
     w.f32(st.phase_time);
     w.var(uint32_t(st.round));
     w.u8(unsigned(st.winner + 1));
@@ -88,7 +88,8 @@ std::string Encoder::encode(const Match& m, int pilot, uint32_t ack, std::vector
         const Input& in = m.inputs()[size_t(i)];
         w.sunit(in.turn);
         w.unit(in.thrust);
-        w.u8(unsigned(in.reverse) | unsigned(s.overheated) << 1 | unsigned(s.aim_spent) << 2 | unsigned(s.burst) << 3);
+        w.unit(in.reverse);
+        w.u8(unsigned(s.overheated) << 1 | unsigned(s.aim_spent) << 2 | unsigned(s.burst) << 3);
         w.u8(unsigned(s.last_hit_by + 1));
         if (i == pilot) {
             own_floats(s, [&](float& v) { w.f32(v); });
@@ -177,7 +178,8 @@ bool Decoder::decode(Reader& r, const std::array<Seat, kMaxShips>& seats, Snapsh
     const unsigned head = r.u8();
     out.fresh = head & 1;
     out.standing.phase = Phase(head >> 1 & 3);
-    out.centre = Centre(std::min(head >> 3, 3u));
+    out.centre = Centre(head >> 3 & 3);
+    out.walls = head >> 5 & 1;
     out.standing.phase_time = r.f32();
     out.standing.round = int(r.var() & 0xffffff);
     out.standing.winner = slot_or_none(r);
@@ -202,8 +204,8 @@ bool Decoder::decode(Reader& r, const std::array<Seat, kMaxShips>& seats, Snapsh
         Input& in = out.inputs[size_t(i)];
         in.turn = r.sunit();
         in.thrust = r.unit();
+        in.reverse = r.unit();
         const unsigned f = r.u8();
-        in.reverse = f & 1;
         s.overheated = f & 2;
         s.aim_spent = f & 4;
         s.burst = std::min(int(f >> 3 & 7), tune::kBurstShots);
@@ -275,6 +277,10 @@ bool Decoder::decode(Reader& r, const std::array<Seat, kMaxShips>& seats, Snapsh
         d.spent = f & 32;
         d.owner = slot_or_none(r);
         d.pos = r.pos(); d.vel = r.vel(); d.angle = r.angle();
+        if (out.walls) { // the point it is drawn from may lie just behind a wall, but its middle never does
+            const Vec2 middle = d.pos + Rot(d.angle).to_world(module_specs()[size_t(d.module)].centre);
+            d.pos += wrap(middle) - middle;
+        }
         d.spin = r.fixed(kSpinStep);
         d.life = r.fixed(kTimeStep);
     }

@@ -191,6 +191,7 @@ in vec2 uv;
 uniform sampler2D m0, m2, m1, nebula, field;
 uniform vec2 step_;       // a quarter of a cell
 uniform float cell;       // arena units per cell
+uniform float walls;      // 1: the outermost cells are opaque, so no light goes round the edge
 out vec4 o;
 void main() {
     vec4 body = vec4(0.0); vec3 glow = vec3(0.0);
@@ -208,6 +209,8 @@ void main() {
     float solid = cell * 0.16;
     vec3 arriving = texture(field, uv).rgb / 6.2831853;
     o = vec4(solid * (glow + body.rgb * arriving) + dust * arriving * 0.25, body.a * solid + dust);
+    vec2 rim = min(uv, 1.0 - uv) * vec2(1600.0, 800.0);
+    if (walls > 0.5 && min(rim.x, rim.y) < cell) o = vec4(3.0 * (arriving * 0.35 + vec3(0.02, 0.05, 0.11)), 3.0);
 })";
 
 // Light for the faces of solid things. Inside them the solver's light dies away within a few cells, as
@@ -269,7 +272,7 @@ constexpr const char* kComposeFragment = ARENA R"(
 in vec2 uv;
 uniform sampler2D m0, m1, m2, light, nebula, around, around_from;
 uniform vec4 hole; // position, radius; radius 0 when there is none
-uniform float time, texel;
+uniform float time, texel, walls;
 out vec4 o;
 float hash(vec2 p) { p = fract(p * vec2(0.1031, 0.1030)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x); }
 vec3 stars(vec2 p) {
@@ -322,6 +325,11 @@ void main() {
         lit = a.rgb * (fall * facing + amb) + a.a * (fall * shine * 0.55 + amb_shine * vec3(0.8, 0.9, 1.0));
     }
     o = vec4(back * (1.0 - a.a) + lit + e.rgb, 1.0);
+    if (walls > 0.5) { // a thin glowing barrier, brighter where light falls on it
+        float rim = min(800.0 - abs(p.x), 400.0 - abs(p.y));
+        vec3 near = texture(light, (p - sign(p) * step(vec2(790.0, 390.0), abs(p)) * 8.0) / kArena + 0.5).rgb;
+        o.rgb += vec3(0.10, 0.32, 0.80) * (1.1 * exp(-rim * rim / 5.0) + 0.10 * exp(-rim / 7.0)) + near * 0.10 * exp(-rim * rim / 12.0);
+    }
 })";
 
 // --- particles: smoke, glow, sparks and shock rings

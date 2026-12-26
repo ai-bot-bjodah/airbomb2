@@ -5,14 +5,14 @@
 
 namespace net {
 
-constexpr unsigned kVersion = 1; // raise whenever anything on the wire changes meaning
+constexpr unsigned kVersion = 2; // raise whenever anything on the wire changes meaning
 constexpr size_t kNameChars = 14, kChatBytes = 160, kPasswordBytes = 24, kCodeLength = 5;
 
 enum class ToServer : uint8_t { Hello = 1, Create, Join, Leave, Config, Ready, Seat, Chat, Start, Input, Ping };
 enum class ToClient : uint8_t { Welcome = 1, Rooms, Room, Left, Error, Chat, Snapshot, Pong };
 
 struct RoomConfig {
-    bool teams = false, friendly_fire = false;
+    bool teams = false, friendly_fire = false, walls = false;
     sim::Rule rule = sim::Rule::Rounds;
     sim::Centre centre = sim::Centre::Random;
     int comets = 2, bots = 0;

@@ -8,8 +8,9 @@ using namespace sim;
 namespace {
 constexpr int kLightWidth[3] = {256, 512, 1024};
 
-// Calls f(position) for every copy of a wrapped object that reaches into view.
-template <class F> void copies(Vec2 p, float reach, F f) {
+// Calls f(position) for every copy of a wrapped object that reaches into view; between walls there is just one.
+template <class F> void copies(bool walls, Vec2 p, float reach, F f) {
+    if (walls) { f(p); return; }
     p = wrap(p);
     const float hw = kArenaW / 2, hh = kArenaH / 2;
     for (int i = p.x > hw - reach ? -1 : 0; i <= (p.x < reach - hw ? 1 : 0); ++i)
@@ -78,6 +79,21 @@ bool Renderer::resize(int w) {
     return ok;
 }
 
+// Bloom, shaking and light on solid things read beyond the edge of these pictures.
+void Renderer::set_edges() {
+    auto edges = [&](const Target& t) {
+        for (const Texture& x : t.tex) {
+            glBindTexture(GL_TEXTURE_2D, x.id);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, walls_ ? GL_CLAMP_TO_EDGE : GL_REPEAT);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, walls_ ? GL_CLAMP_TO_EDGE : GL_REPEAT);
+        }
+    };
+    glActiveTexture(GL_TEXTURE0);
+    edges(scene_);
+    edges(around_);
+    for (const Target& t : bloom_) edges(t);
+}
+
 void Renderer::fullscreen() {
     glBindVertexArray(empty_);
     glDrawArrays(GL_TRIANGLES, 0, 3);
@@ -95,7 +111,8 @@ void Renderer::sky(uint32_t seed, Colour a, Colour b) {
 
 // --- collecting -----------------------------------------------------------------------------
 
-void Renderer::begin(float time) {
+void Renderer::begin(float time, bool walls) {
+    walls_ = walls;
     time_ = time;
     for (auto* v : {&sprites_, &rocks_, &bodies_, &covers_, &smoke_, &glow_, &under_, &over_, &lamps_, &shade_}) v->clear();
     hole_radius_ = 0;
@@ -107,7 +124,7 @@ void Renderer::sprite(int which, Vec2 pos, float angle, Colour c, Wear w, Vec2 s
     const Vec2 a = polar(angle), squeeze{scale.x, scale.y * std::cos(roll)}, lo{k.lo.x * squeeze.x, k.lo.y * squeeze.y}, hi{k.hi.x * squeeze.x, k.hi.y * squeeze.y};
     const float lean = std::sin(roll);
     c = {c.r * c.r, c.g * c.g, c.b * c.b, c.a}; // screen colour to (about) linear light, or it washes out
-    copies(pos, std::max({-lo.x, -lo.y, hi.x, hi.y}) * 1.42f, [&](Vec2 p) {
+    copies(walls_, pos, std::max({-lo.x, -lo.y, hi.x, hi.y}) * 1.42f, [&](Vec2 p) {
         push(sprites_, {p.x, p.y, a.x, a.y, lo.x, lo.y, hi.x, hi.y, k.u0, k.v0, k.u1, k.v1, c.r, c.g, c.b, c.a, w.burnt, w.ember, w.glow, w.seed, lean});
     });
 }
@@ -130,7 +147,7 @@ void Renderer::rock(const Comet& c, Vec2 pos, float angle, float heat) {
         slope[i] = out;
     }
     const Fracture f = c.fracture();
-    copies(pos, c.reach + 2, [&](Vec2 at) {
+    copies(walls_, pos, c.reach + 2, [&](Vec2 at) {
         auto put = [&](Vec2 v, Vec2 s, float a, float seam) {
             const Vec2 w = at + r.to_world(v), g = c.grain + v;
             push(rocks_, {w.x, w.y, s.x, s.y, g.x, g.y, r.c, r.s, kind, c.tone, state, a * opacity, seam});
@@ -167,13 +184,13 @@ void Renderer::rock(const Comet& c, Vec2 pos, float angle, float heat) {
 }
 
 void Renderer::star(Vec2 pos, float radius, int which) {
-    copies(pos, radius * 1.45f, [&](Vec2 p) { push(covers_, {p.x, p.y, radius, float(-which)}); });
+    copies(walls_, pos, radius * 1.45f, [&](Vec2 p) { push(covers_, {p.x, p.y, radius, float(-which)}); });
 }
 
 void Renderer::black_hole(Vec2 pos, float radius, float flare) {
     hole_ = pos;
     hole_radius_ = radius;
-    copies(pos, radius * 4.2f, [&](Vec2 p) { push(bodies_, {p.x, p.y, radius, 1 + flare}); push(covers_, {p.x, p.y, radius, 9}); });
+    copies(walls_, pos, radius * 4.2f, [&](Vec2 p) { push(bodies_, {p.x, p.y, radius, 1 + flare}); push(covers_, {p.x, p.y, radius, 9}); });
 }
 
 void Renderer::light(Vec2 pos, float reach, Colour c) {
@@ -181,11 +198,11 @@ void Renderer::light(Vec2 pos, float reach, Colour c) {
     // yields p / r. The blob's profile (1 - x^2)^2 holds a third of pi r^2 times its middle.
     const float cell = kArenaW / float(cascades_.width()), radius = std::max(reach * 0.35f, 4.5f * cell);
     const float k = 0.42f * reach * 3 / (kPi * radius * radius) * cell;
-    copies(pos, radius, [&](Vec2 p) { push(lamps_, {p.x, p.y, radius, 0, c.r * k, c.g * k, c.b * k, 0}); });
+    copies(walls_, pos, radius, [&](Vec2 p) { push(lamps_, {p.x, p.y, radius, 0, c.r * k, c.g * k, c.b * k, 0}); });
 }
 
 void Renderer::puff(Puff kind, Vec2 pos, Vec2 axis, float width, Colour c, float seed, float age) {
-    copies(pos, std::max(len(axis), width), [&](Vec2 p) {
+    copies(walls_, pos, std::max(len(axis), width), [&](Vec2 p) {
         if (kind == Puff::Smoke && width > 2) push(shade_, {p.x, p.y, width, c.a * std::max(0.0f, 1 - age) * 0.016f * kArenaW / float(cascades_.width()), 0, 0, 0, 0});
         push(kind == Puff::Smoke || kind == Puff::Fog ? smoke_ : glow_, {p.x, p.y, axis.x, axis.y, width, float(int(kind)), seed, age, c.r, c.g, c.b, c.a});
     });
@@ -260,6 +277,7 @@ void Renderer::solve_light() {
     map_p_.texture("field", 4, cascades_.field().tex[0].id); // last frame's light, for the bounces
     map_p_.set("step_", 0.25f / float(w), 0.25f / float(h));
     map_p_.set("cell", kArenaW / float(w));
+    map_p_.set("walls", walls_ ? 1.0f : 0.0f);
     fullscreen();
     glEnable(GL_BLEND);
     glBlendFunc(GL_ONE, GL_ONE);
@@ -288,6 +306,8 @@ void Renderer::finish(int width, int height, Vec2 jolt, bool behind_hud) {
     if (vh > height) { vh = height; vw = height * 16 / 9; }
     const int vx = (width - vw) / 2, vy = (height - vh) / 2;
     if (!resize(std::clamp(int(float(vw) * sharpness_), 640, 3840) & ~1)) return;
+
+    set_edges();
 
     // Materials.
     material_.bind();
@@ -329,6 +349,7 @@ void Renderer::finish(int width, int height, Vec2 jolt, bool behind_hud) {
     compose_p_.texture("around_from", 6, around_.tex[1].id);
     compose_p_.set("hole", hole_.x, hole_.y, hole_radius_, 0);
     compose_p_.set("time", time_);
+    compose_p_.set("walls", walls_ ? 1.0f : 0.0f);
     compose_p_.set("texel", kArenaW / float(arena_w_));
     fullscreen();
     glEnable(GL_BLEND);

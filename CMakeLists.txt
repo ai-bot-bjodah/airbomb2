@@ -29,7 +29,7 @@ set(font_ttf ${CMAKE_SOURCE_DIR}/third_party/rajdhani/Rajdhani-SemiBold.ttf)
 add_custom_command(OUTPUT ${font_cpp}
   COMMAND ${CMAKE_COMMAND} -DIN=${font_ttf} -DOUT=${font_cpp} -DNAME=rajdhani_ttf -P ${CMAKE_SOURCE_DIR}/cmake/embed.cmake
   DEPENDS ${font_ttf} ${CMAKE_SOURCE_DIR}/cmake/embed.cmake)
-add_executable(airbomb2 src/client/main.cpp src/client/scene.cpp src/client/settings.cpp
+add_executable(airbomb2 src/client/main.cpp src/client/scene.cpp src/client/settings.cpp src/client/pads.cpp
                src/client/online.cpp src/client/link.cpp
                src/render/gl.cpp src/render/cascades.cpp src/render/atlas.cpp src/render/renderer.cpp ${font_cpp})
 target_include_directories(airbomb2 SYSTEM PRIVATE third_party/stb)
@@ -75,6 +75,10 @@ add_executable(light_check tools/light_check.cpp src/render/cascades.cpp src/ren
 target_link_libraries(light_check PRIVATE sim PkgConfig::SDL2)
 add_test(NAME light_check COMMAND light_check)
 set_tests_properties(light_check PROPERTIES SKIP_RETURN_CODE 77 ENVIRONMENT SDL_VIDEODRIVER=offscreen)
+add_executable(pads_tests tests/pads_tests.cpp src/client/pads.cpp)
+target_link_libraries(pads_tests PRIVATE sim PkgConfig::SDL2)
+add_test(NAME pads_tests COMMAND pads_tests)
+set_tests_properties(pads_tests PROPERTIES SKIP_RETURN_CODE 77 ENVIRONMENT SDL_VIDEODRIVER=dummy)
 add_executable(sim_tests tests/sim_tests.cpp)
 target_link_libraries(sim_tests PRIVATE sim)
 add_test(NAME sim_tests COMMAND sim_tests)

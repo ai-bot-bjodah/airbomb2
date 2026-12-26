@@ -16,9 +16,10 @@ constexpr Colour kEngine{0.35f, 0.6f, 1.0f, 1}, kBoost{0.6f, 0.8f, 1.0f, 1}, kFi
 constexpr Colour kIce{0.45f, 0.75f, 1.0f, 1}, kRepairGreen{0.25f, 1.0f, 0.45f, 1}, kAmmoAmber{1.0f, 0.65f, 0.15f, 1};
 
 // Interface position of a point in the arena, for every copy that is visible.
-template <class F> void on_screen(Vec2 p, float reach, F f) {
-    p = wrap(p);
+template <class F> void on_screen(bool walls, Vec2 p, float reach, F f) {
+    if (!walls) p = wrap(p);
     const float x = p.x + kArenaW / 2, y = render::kHudH + kArenaH / 2 - p.y;
+    if (walls) { f(x, y); return; }
     for (int i = x > kArenaW - reach ? -1 : 0; i <= (x < reach ? 1 : 0); ++i)
         for (int j = y > render::kViewH - reach ? -1 : 0; j <= (y < render::kHudH + reach ? 1 : 0); ++j)
             f(x + float(i) * kArenaW, y + float(j) * kArenaH);
@@ -34,6 +35,17 @@ Colour team_colour(int team) {
     return c[team & 7];
 }
 
+// Far from the two sides' blue and red, and from each other.
+Colour accent_colour(int mate) {
+    static constexpr Colour c[4] = {{1, 0.86f, 0.10f, 1}, {1, 0.30f, 0.95f, 1}, {0.25f, 1, 0.50f, 1}, {0.95f, 0.95f, 1, 1}};
+    return c[mate & 3];
+}
+
+Colour Scene::trim(const Ship& s) const {
+    const int mate = s.id >= 0 ? mate_[size_t(s.id)] : -1;
+    return mate < 0 ? team_colour(s.team) : accent_colour(mate);
+}
+
 void Scene::reset(Renderer& r, const Match& m) {
     fx_.clear();
     flashes_.clear();
@@ -41,6 +53,7 @@ void Scene::reset(Renderer& r, const Match& m) {
     ships_before_ = {};
     rocks_before_.clear();
     shake_ = feast_ = 0;
+    walls_ = m.world().config().walls;
     // Every round gets its own patch of sky.
     static constexpr Colour skies[][2] = {{{0.20f, 0.38f, 1.0f, 1}, {0.75f, 0.22f, 0.60f, 1}}, {{0.10f, 0.65f, 0.70f, 1}, {0.25f, 0.25f, 0.95f, 1}},
                                           {{0.85f, 0.32f, 0.16f, 1}, {0.45f, 0.15f, 0.70f, 1}}, {{0.45f, 0.30f, 1.0f, 1}, {0.10f, 0.50f, 0.85f, 1}},
@@ -111,8 +124,8 @@ void Scene::tick(const World& w) {
             for (int i = 0; i < int(e.size * 1.1f); ++i) { // dust from the opening seams, not from one point
                 const Vec2 off = any() * (e.size * std::sqrt(rng_.uniform()) * 0.8f);
                 const bool ice = e.detail < 10;
-                fx_.add(wrap(e.pos + off), e.vel + off * rng_.range(0.6f, 2.6f), ice ? frost : dust, rng_.uniform());
-                if (i % 2 == 0) fx_.add(wrap(e.pos + off), e.vel + off * rng_.range(1.0f, 5.0f), {Puff::Spark, rng_.range(0.3f, 0.8f), 0.8f, 1.2f, 0, ice ? render::bright(kIce, 1.8f) : render::bright(kFire, 1.2f)});
+                fx_.add(fold(e.pos + off), e.vel + off * rng_.range(0.6f, 2.6f), ice ? frost : dust, rng_.uniform());
+                if (i % 2 == 0) fx_.add(fold(e.pos + off), e.vel + off * rng_.range(1.0f, 5.0f), {Puff::Spark, rng_.range(0.3f, 0.8f), 0.8f, 1.2f, 0, ice ? render::bright(kIce, 1.8f) : render::bright(kFire, 1.2f)});
             }
             if (e.detail < 10) flash(e.pos, e.size, render::bright(kIce, 0.8f), 0.25f);
             break;
@@ -122,7 +135,7 @@ void Scene::tick(const World& w) {
             float radius = 0, best = 1e9f;
             for (const Body& b : w.bodies())
                 if (const float d = dist(b.pos, e.pos); d < best) { best = d; centre = b.pos; radius = b.radius; up = unit(delta(b.pos, e.pos)); }
-            const Vec2 at = wrap(centre + up * radius), side = perp(up);
+            const Vec2 at = fold(centre + up * radius), side = perp(up);
             {
                 Sinking k;
                 k.hot = e.detail;
@@ -145,12 +158,12 @@ void Scene::tick(const World& w) {
             if (e.detail) { // a star: a column of flame bursts out where it went in
                 for (int i = 0; i < int(5 + 16 * k); ++i) {
                     const float spread = rng_.gauss() * 0.45f, push = rng_.range(15, 130) * (0.5f + 0.7f * k);
-                    fx_.add(wrap(at + side * (spread * radius * 0.6f)), (up + side * spread) * push,
+                    fx_.add(fold(at + side * (spread * radius * 0.6f)), (up + side * spread) * push,
                             {Puff::Glow, rng_.range(0.4f, 1.0f), rng_.range(8, 17) * (0.5f + 0.7f * k), 1.6f, 12 * k, render::bright(render::mix(kFire, kHot, rng_.uniform()), 0.40f)});
                 }
                 spray(at, up * (90 * k), int(8 + 30 * k), 200, embers);
                 fx_.add(at, up * 25, {Puff::Ring, 0.6f, 8, 0, 190 * k, render::bright(kFire, 0.6f)});
-                flash(wrap(at + up * 14), 40 + 70 * k, render::bright(kHot, 2 + 5 * k), 0.35f + 0.6f * k);
+                flash(fold(at + up * 14), 40 + 70 * k, render::bright(kHot, 2 + 5 * k), 0.35f + 0.6f * k);
             } else if (e.ship < 0 && !e.rock) {
                 cross_horizon(w.bodies()[0], up, e.vel, k); // small things go at once; ships and rocks when they have sunk
             }
@@ -178,11 +191,11 @@ void Scene::tick(const World& w) {
         if (!s.alive) continue;
         const bool boosting = s.boost_left > 0;
         for (Module m : {Module::EngineL, Module::EngineR}) {
-            if (!s.has(m) || s.thrusting < 0.1f) continue;
+            if (!s.has(m) || !rng_.chance(s.thrusting * 1.5f)) continue; // a thin trail at low thrust
             const Vec2 at = s.world({-18 * kS, module_specs()[int(m)].centre.y});
             for (int i = 0; i < (boosting ? 3 : 1); ++i)
-                fx_.add(at, s.vel - s.forward() * rng_.range(110, 210) + any() * 12,
-                        {Puff::Glow, rng_.range(0.10f, 0.24f), boosting ? 7.5f : 5.0f, 2, boosting ? -8.0f : -12.0f, render::bright(boosting ? kBoost : kEngine, boosting ? 1.5f : 0.9f)});
+                fx_.add(at, s.vel - s.forward() * (rng_.range(110, 210) * (0.4f + 0.6f * s.thrusting)) + any() * 12,
+                        {Puff::Glow, rng_.range(0.10f, 0.24f), boosting ? 7.5f : 2.5f + 2.5f * s.thrusting, 2, boosting ? -8.0f : -12.0f, render::bright(boosting ? kBoost : kEngine, boosting ? 1.5f : 0.2f + 0.7f * s.thrusting)});
         }
         // The more is gone, the more it burns: a wreck must be easy to find by its smoke and fire.
         const float hull = s.hull(), wreck = std::clamp((0.80f - hull) / 0.65f, 0.0f, 1.0f);
@@ -225,8 +238,8 @@ void Scene::tick(const World& w) {
     }
     for (const Missile& m : w.missiles) {
         const Vec2 back = polar(m.angle, -7);
-        fx_.add(wrap(m.pos + back), m.vel * 0.25f + back * 12, {Puff::Glow, 0.16f, 4.5f, 1, -8, render::bright(kFire, 1.6f)});
-        if (rng_.chance(0.7f)) fx_.add(wrap(m.pos + back), m.vel * 0.06f + any() * 4, {Puff::Smoke, 1.2f, 2.0f, 1, 4, {0.34f, 0.34f, 0.37f, 0.36f}}, rng_.uniform());
+        fx_.add(fold(m.pos + back), m.vel * 0.25f + back * 12, {Puff::Glow, 0.16f, 4.5f, 1, -8, render::bright(kFire, 1.6f)});
+        if (rng_.chance(0.7f)) fx_.add(fold(m.pos + back), m.vel * 0.06f + any() * 4, {Puff::Smoke, 1.2f, 2.0f, 1, 4, {0.34f, 0.34f, 0.37f, 0.36f}}, rng_.uniform());
     }
     for (const Flare& f : w.flares) {
         spray(f.pos, f.vel * 0.4f, 2, 80, {Puff::Spark, 0.5f, 0.9f, 1.5f, 0, render::bright(kHot, 3)});
@@ -234,7 +247,7 @@ void Scene::tick(const World& w) {
     }
     for (const Debris& d : w.debris)
         if (d.burning && rng_.chance(0.4f)) {
-            const Vec2 at = wrap(d.pos + Rot(d.angle).to_world(module_specs()[int(d.module)].centre));
+            const Vec2 at = fold(d.pos + Rot(d.angle).to_world(module_specs()[int(d.module)].centre));
             fx_.add(at, d.vel * 0.5f + any() * 10, {Puff::Glow, 0.4f, 3.6f, 1, 2, render::bright(kFire, 0.8f)});
             if (rng_.chance(0.35f)) fx_.add(at, d.vel * 0.3f, smoke, rng_.uniform());
         }
@@ -254,8 +267,8 @@ void Scene::tick(const World& w) {
         const Vec2 out = unit(wind), side = perp(out);
         const Vec2 from = out * (c.radius * rng_.range(-0.1f, 0.9f)) + side * (c.radius * rng_.range(-0.75f, 0.75f));
         const Vec2 drift = out * rng_.range(9, 24) * (0.7f + 0.5f * warmth) + side * rng_.range(-3, 3) + c.vel * 0.10f;
-        fx_.add(wrap(c.pos + from), drift, {Puff::Fog, rng_.range(4.5f, 8.5f), c.radius * rng_.range(0.40f, 0.65f), 0.06f, 4.0f, {0.50f, 0.74f, 1.0f, 0.085f + 0.065f * std::min(warmth, 1.0f)}}, rng_.uniform());
-        if (rng_.chance(0.10f)) fx_.add(wrap(c.pos + from), drift * 2.2f + c.vel * 0.2f, {Puff::Spark, 1.6f, 0.4f, 0.3f, 0, render::bright(kIce, 0.6f)});
+        fx_.add(fold(c.pos + from), drift, {Puff::Fog, rng_.range(4.5f, 8.5f), c.radius * rng_.range(0.40f, 0.65f), 0.06f, 4.0f, {0.50f, 0.74f, 1.0f, 0.085f + 0.065f * std::min(warmth, 1.0f)}}, rng_.uniform());
+        if (rng_.chance(0.10f)) fx_.add(fold(c.pos + from), drift * 2.2f + c.vel * 0.2f, {Puff::Spark, 1.6f, 0.4f, 0.3f, 0, render::bright(kIce, 0.6f)});
     }
     for (Sinking& s : sinking_) sink(s, w);
     std::erase_if(sinking_, [](const Sinking& s) { return s.age < 0; });
@@ -269,7 +282,16 @@ void Scene::tick(const World& w) {
 // --- arena ----------------------------------------------------------------------------------
 
 void Scene::draw(Renderer& r, const Match& m, float ahead, unsigned locals) {
-    r.begin(clock_);
+    for (int i = 0; i < kMaxShips; ++i) {
+        int before = 0, all = 0;
+        for (int j = 0; j < kMaxShips; ++j) {
+            if (!m.seats()[j].used || m.seats()[j].team != m.seats()[i].team) continue;
+            ++all;
+            before += j < i;
+        }
+        mate_[size_t(i)] = all > 1 ? before : -1;
+    }
+    r.begin(clock_, walls_);
     draw_world(r, m.world(), ahead, locals);
     draw_marks(r, m.world(), ahead, locals);
     r.overlay();
@@ -346,15 +368,15 @@ void Scene::draw_world(Renderer& r, const World& w, float ahead, unsigned) {
             r.light(pos, 55, render::bright(kFire, (1.6f + 2.4f * (1 - left)) * beat));
             r.puff(Puff::Glow, pos, {26, 0}, 26, render::bright(kFire, (0.15f + 0.8f * (1 - left)) * beat));
         }
-        if (s.thrusting > 0.1f && (s.has(Module::EngineL) || s.has(Module::EngineR))) {
+        if (s.thrusting > 0.02f && (s.has(Module::EngineL) || s.has(Module::EngineR))) {
             const Vec2 back = pos + turn.to_world({-22 * kS, 0});
             r.light(back, boosting ? 42.0f : 24.0f, render::bright(kEngine, (boosting ? 2.6f : 1.2f) * s.thrusting));
             for (Module m : {Module::EngineL, Module::EngineR})
                 if (s.has(m)) {
-                    const float l = (boosting ? 17.0f : 9.0f) * (0.9f + 0.2f * std::sin(clock_ * 60 + float(int(m)))) * s.thrusting;
+                    const float l = (boosting ? 17.0f : 2.0f + 9.5f * s.thrusting) * (0.9f + 0.2f * std::sin(clock_ * 60 + float(int(m))));
                     const Rot nozzle(angle - 0.17f * t);
                     const Vec2 at = pos + turn.to_world({-6 * kS, module_specs()[int(m)].centre.y * squeeze}) + nozzle.to_world({-12 * kS - l * 0.72f, 0});
-                    r.puff(Puff::Glow, at, polar(angle - 0.17f * t, l), 3.1f, render::bright(boosting ? kBoost : kEngine, 2.6f));
+                    r.puff(Puff::Glow, at, polar(angle - 0.17f * t, l), boosting ? 3.1f : 1.9f + 1.2f * s.thrusting, render::bright(boosting ? kBoost : kEngine, boosting ? 2.6f : 0.5f + 2.3f * s.thrusting));
                 }
         }
     }
@@ -397,7 +419,7 @@ void Scene::draw_world(Renderer& r, const World& w, float ahead, unsigned) {
 
 void Scene::draw_hull(Renderer& r, const Ship& s, Vec2 pos, float angle, Vec2 stretch, float heat) {
     const Rot turn(angle);
-    const Colour paint = team_colour(s.team);
+    const Colour paint = team_colour(s.team), accent = trim(s);
     const bool boosting = s.boost_left > 0;
     const float t = s.turning * (0.35f + 0.65f * s.steer), roll = 0.60f * t, squeeze = std::cos(roll);
     // Draws a part turned about its hinge, given in the 40-unit space of the hull drawings.
@@ -408,7 +430,8 @@ void Scene::draw_hull(Renderer& r, const Ship& s, Vec2 pos, float angle, Vec2 st
     for (Module m : kDrawOrder) {
         if (!s.has(m)) continue;
         const bool engine = m == Module::EngineL || m == Module::EngineR, fire = s.mod[int(m)].burning;
-        Colour tint = paint;
+        const bool trimmed = m == Module::Nose || m == Module::SteerFore || m == Module::SteerAft || m == Module::OuterL || m == Module::OuterR;
+        Colour tint = trimmed ? accent : paint;
         float glow = 1.6f + 0.5f * std::sin(clock_ * 3 + float(s.id));
         if (engine) { tint = render::mix(paint, kEngine, 0.35f); glow = 0.4f + 5 * s.thrusting + (boosting ? 5.0f : 0.0f); }
         const render::Renderer::Wear wear{std::max((1 - s.health(m)) * 0.85f, 0.75f * heat), std::max(fire ? 1.0f : 0.0f, heat), glow, float(int(m)) * 0.37f + float(s.id) * 0.11f};
@@ -441,19 +464,19 @@ void Scene::draw_hull(Renderer& r, const Ship& s, Vec2 pos, float angle, Vec2 st
 void Scene::cross_horizon(const Body& hole, Vec2 up, Vec2 vel, float k) {
     auto any_side = [&] { return rng_.gauss() * 0.5f; };
     const float radius = hole.radius;
-    const Vec2 centre = hole.pos, at = wrap(centre + up * radius), side = perp(up);
+    const Vec2 centre = hole.pos, at = fold(centre + up * radius), side = perp(up);
     const float turn = cross(up, vel) >= 0 ? 1.0f : -1.0f;
     const Colour glare{0.75f, 0.88f, 1.0f, 1};
     const float calm = 1 / (1 + 2.5f * feast_); // several at once must not add up to a white-out
     for (int i = 0; i < int((8 + 34 * k) * calm); ++i) {
         const float a = heading(up) + any_side(), r = radius * rng_.range(1.05f, 1.7f);
         const Vec2 out = polar(a);
-        fx_.add(wrap(centre + out * r), perp(out) * (turn * rng_.range(180, 420)) + out * rng_.range(-20, 70), {Puff::Spark, rng_.range(0.2f, 0.7f), 1.1f, 0.8f, 0, render::bright(render::mix(glare, kHot, rng_.uniform()), 4)});
+        fx_.add(fold(centre + out * r), perp(out) * (turn * rng_.range(180, 420)) + out * rng_.range(-20, 70), {Puff::Spark, rng_.range(0.2f, 0.7f), 1.1f, 0.8f, 0, render::bright(render::mix(glare, kHot, rng_.uniform()), 4)});
     }
     fx_.add(at, {}, {Puff::Glow, 0.10f + 0.12f * k, 22 + 44 * k, 0, 0, render::bright(glare, 1.5f * calm)});
     fx_.add(at, side * (turn * 60), {Puff::Glow, 0.35f + 0.3f * k, 10 + 18 * k, 1, 0, render::bright(glare, 1.6f * calm)});
     fx_.add(centre, {}, {Puff::Ring, 0.5f, radius, 0, 160 + 260 * k, render::bright(glare, (0.3f + 0.6f * k) * calm)});
-    flash(wrap(at + up * 10), 50 + 90 * k, render::bright(glare, (2 + 4 * k) * calm), 0.25f + 0.5f * k);
+    flash(fold(at + up * 10), 50 + 90 * k, render::bright(glare, (2 + 4 * k) * calm), 0.25f + 0.5f * k);
     feast_ = std::min(1.2f, feast_ + 0.7f * k * calm);
     if (k > 0.4f) shake_ = std::min(11.0f, shake_ + 7 * k);
 }
@@ -469,7 +492,7 @@ void Scene::sink(Sinking& s, const World& w) {
     const float d = len(to), extent = s.size * std::max(s.stretch.x, s.stretch.y);
     const Vec2 goal = s.hot ? b.vel + in * 23 : in * 46 + perp(in) * (cross(in, s.vel) >= 0 ? 40.0f : -40.0f);
     s.vel += (goal - s.vel) * std::min(1.0f, (s.hot ? 11.0f : 6.0f) * dt);
-    s.pos = wrap(s.pos + s.vel * dt);
+    s.pos = fold(s.pos + s.vel * dt);
     if (s.hot) {
         s.spin *= 1 - 2 * dt;
         s.angle += s.spin * dt;
@@ -484,10 +507,10 @@ void Scene::sink(Sinking& s, const World& w) {
             const float want = 0.35f + extent / 26;
             for (int i = 0; i < int(want + rng_.uniform()); ++i) {
                 const float x = rng_.range(-1, 1);
-                fx_.add(wrap(line + side * (x * wide)), (up * rng_.range(25, 95) + side * (x * 34)) * (0.6f + extent / 60) + b.vel,
+                fx_.add(fold(line + side * (x * wide)), (up * rng_.range(25, 95) + side * (x * 34)) * (0.6f + extent / 60) + b.vel,
                         {Puff::Glow, rng_.range(0.3f, 0.75f), rng_.range(4, 9) * (0.5f + extent / 34), 1.4f, 8, render::bright(render::mix(kFire, kHot, rng_.uniform() * 0.6f), 0.34f)});
             }
-            if (rng_.chance(0.5f)) fx_.add(wrap(line + side * (rng_.range(-1, 1) * wide)), up * rng_.range(70, 190) + side * rng_.range(-70, 70), {Puff::Spark, rng_.range(0.4f, 1.0f), 0.9f, 1.2f, 0, render::bright(kFire, 3)});
+            if (rng_.chance(0.5f)) fx_.add(fold(line + side * (rng_.range(-1, 1) * wide)), up * rng_.range(70, 190) + side * rng_.range(-70, 70), {Puff::Spark, rng_.range(0.4f, 1.0f), 0.9f, 1.2f, 0, render::bright(kFire, 3)});
         }
         if (outside <= 0.02f || s.age > 4.5f) s.age = -1;
     } else {
@@ -508,17 +531,22 @@ void Scene::sink(Sinking& s, const World& w) {
 void Scene::draw_marks(Renderer& r, const World& w, float ahead, unsigned locals) {
     const float dt = ahead * tune::kDt;
     for (const Mine& m : w.mines)
-        on_screen(m.pos + m.vel * dt, tune::kMineBlast + 2, [&](float x, float y) { r.danger(x, y, tune::kMineBlast, std::clamp(m.age / tune::kMineFuse, 0.0f, 1.0f), {1, 0.22f, 0.12f, 1}); });
+        on_screen(walls_, m.pos + m.vel * dt, tune::kMineBlast + 2, [&](float x, float y) { r.danger(x, y, tune::kMineBlast, std::clamp(m.age / tune::kMineFuse, 0.0f, 1.0f), {1, 0.22f, 0.12f, 1}); });
     for (const Ship& s : w.ships) {
         if (!s.alive || !(locals >> s.id & 1)) continue;
+        const bool second = locals & ((1u << s.id) - 1); // another player on this screen comes first
         const Vec2 pos = s.pos + s.vel * dt;
         const float angle = s.angle + s.spin * dt;
         // The ring breathes slowly and starts each round at its brightest.
-        const float lost = std::clamp((0.7f - s.hull()) / 0.5f, 0.0f, 1.0f); // stays visible when little of the ship is left
-        const float breath = std::max(0.6f * lost, 0.75f * std::pow(0.5f + 0.5f * std::cos(float(w.time()) * 2.2f), 1.5f));
-        on_screen(pos, 32, [&](float x, float y) { r.ring(x, y, 29, 1.6f, render::fade(render::mix(team_colour(s.team), {1, 1, 1, 1}, 0.25f), breath), 1, 12); });
+        const float lost = std::clamp((0.7f - s.hull()) / 0.5f, 0.0f, 1.0f); // stays visible when little of the ship is left, or with two players to tell apart
+        const float breath = std::max(std::max(0.6f * lost, locals & (locals - 1) ? 0.28f : 0.0f), 0.75f * std::pow(0.5f + 0.5f * std::cos(float(w.time()) * 2.2f), 1.5f));
+        const Colour own = render::fade(render::mix(trim(s), {1, 1, 1, 1}, mate_[size_t(s.id)] < 0 ? 0.25f : 0.0f), breath);
+        on_screen(walls_, pos, 35, [&](float x, float y) { // dashes for the first player, two unbroken lines for the second
+            r.ring(x, y, 29, 1.6f, own, 1, second ? 0.0f : 12.0f);
+            if (second) r.ring(x, y, 33, 1.2f, own);
+        });
         if (s.aiming > tune::kMissileTap * 0.6f && s.missiles() > 0) // the seeker cone, while the button is held
-            on_screen(pos, 230, [&](float x, float y) {
+            on_screen(walls_, pos, 230, [&](float x, float y) {
                 for (float side : {-1.0f, 1.0f}) {
                     const Vec2 a = polar(angle + side * tune::kLockCone, 36);
                     for (int k = 0; k < 6; ++k) {
@@ -529,7 +557,7 @@ void Scene::draw_marks(Renderer& r, const World& w, float ahead, unsigned locals
             });
         if (s.lock_target >= 0 && s.lock > 0) {
             const Ship& t = w.ships[s.lock_target];
-            on_screen(t.pos + t.vel * dt, 50, [&](float x, float y) {
+            on_screen(walls_, t.pos + t.vel * dt, 50, [&](float x, float y) {
                 const Colour c = render::mix({1, 0.85f, 0.3f, 0.9f}, {1, 0.2f, 0.15f, 1}, s.lock);
                 r.ring(x, y, 42 - 10 * s.lock, 2.4f, c, s.lock);
                 r.ring(x, y, 46 - 10 * s.lock, 1, render::fade(c, 0.5f), 1, 8);
@@ -538,7 +566,7 @@ void Scene::draw_marks(Renderer& r, const World& w, float ahead, unsigned locals
     }
     for (const Missile& m : w.missiles)
         if (m.target >= 0 && m.flare < 0 && (locals >> m.target & 1))
-            on_screen(m.pos + m.vel * dt, 20, [&](float x, float y) { r.ring(x, y, 14, 1.8f, {1, 0.2f, 0.15f, 0.6f + 0.4f * std::sin(clock_ * 14)}); });
+            on_screen(walls_, m.pos + m.vel * dt, 20, [&](float x, float y) { r.ring(x, y, 14, 1.8f, {1, 0.2f, 0.15f, 0.6f + 0.4f * std::sin(clock_ * 14)}); });
 }
 
 // --- HUD ------------------------------------------------------------------------------------
@@ -559,10 +587,11 @@ void Scene::draw_hud(Renderer& r, const Match& m, unsigned locals) {
         ++k;
         const Ship& s = w.ships[i];
         const Colour col = render::mix(team_colour(seat.team), white, 0.2f);
+        const Colour mark = mate_[size_t(i)] < 0 ? col : accent_colour(mate_[size_t(i)]);
         const bool mine = locals >> i & 1;
         r.box(x, 6, pw - 6, render::kHudH - 14, mine ? Colour{0.07f, 0.11f, 0.19f, 1} : Colour{0.035f, 0.045f, 0.075f, 1}, 7);
-        if (mine) r.box(x, 6, pw - 6, render::kHudH - 14, render::fade(col, 0.55f), 7, 1.5f);
-        r.box(x + 8, 13, 4, 11, s.alive ? col : dim, 2);
+        if (mine) r.box(x, 6, pw - 6, render::kHudH - 14, render::fade(mark, 0.55f), 7, 1.5f);
+        r.box(x + 8, 13, 4, 11, s.alive ? mark : dim, 2);
         std::string_view name = seat.name, rest = name;
         float used = 0; // cut long names between letters, whatever their width
         while (!rest.empty()) {

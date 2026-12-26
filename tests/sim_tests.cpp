@@ -49,6 +49,106 @@ static void hits_across_the_edge() {
     }
 }
 
+static World walled() {
+    WorldConfig cfg;
+    cfg.comets = 0;
+    cfg.walls = true;
+    return World(cfg);
+}
+
+static void walls_bounce() {
+    for (Vec2 out : {Vec2{1, 0}, Vec2{-1, 0}, Vec2{0, 1}, Vec2{0, -1}}) {
+        World w = walled();
+        const Vec2 at{out.x * 700, out.y * 300};
+        w.spawn_ship(0, 0, at, heading(out));
+        w.ships[0].vel = out * 600; // far above top speed
+        w.comets.push_back(comet(at + perp(out) * 150, out * 200, 30));
+        w.packs.push_back({1, PackKind::Repair, at - perp(out) * 100, out * 300, 9});
+        w.mines.push_back({2, 0, at - perp(out) * 200, out * 500, 0});
+        const float hull = w.ships[0].hull();
+        float back = 0, rock = 0, pack = 0;
+        for (int i = 0; i < 60; ++i) {
+            w.step({});
+            CHECK(dot(w.ships[0].pos, out) > 0); // never on the other side
+            back = std::min(back, dot(w.ships[0].vel, out));
+            if (!w.comets.empty()) rock = std::min(rock, dot(w.comets[0].vel, out));
+            if (!w.packs.empty()) pack = std::min(pack, dot(w.packs[0].vel, out));
+        }
+        CHECK(back < -150 && rock < -100 && pack < -60);
+        CHECK(w.ships[0].hull() == hull);
+    }
+    // Full thrust into a wall: the ship stays there, without rattling or spinning up.
+    World w = walled();
+    w.spawn_ship(0, 0, {760, 0}, 0);
+    Inputs in{};
+    in[0].thrust = 1;
+    for (int i = 0; i < 300; ++i) w.step(in); // much later it topples over, like anything balanced on its nose
+    CHECK(w.ships[0].pos.x > 700 && std::abs(w.ships[0].vel.x) < 60 && std::abs(w.ships[0].spin) < 0.5f);
+}
+
+static void nothing_reaches_through_walls() {
+    for (bool wall : {false, true}) {
+        World w = wall ? walled() : arena();
+        w.spawn_ship(0, 0, {-740, 0}, kPi); // looking at the left edge
+        w.spawn_ship(1, 1, {740, 0}, kPi / 2);
+        CHECK((w.distance(w.ships[0].pos, w.ships[1].pos) > 1000) == wall);
+        const float before = w.ships[1].hull();
+        Inputs in{};
+        in[0].missile = true;
+        for (int i = 0; i < 40; ++i) w.step(in);
+        CHECK((w.ships[0].lock_target == 1) == !wall);
+        w.blast({-790, 0}, 200, 5, -1);
+        w.step({});
+        CHECK((w.ships[1].hull() < before) == !wall);
+    }
+    World w = walled(); // bullets come back, missiles do not
+    w.spawn_ship(0, 0, {600, 0}, 0);
+    Inputs in{};
+    in[0].fire = true;
+    bool returned = false;
+    for (int i = 0; i < 60; ++i) { w.step(in); for (const Bullet& b : w.bullets) returned |= b.vel.x < 0; }
+    CHECK(returned);
+    in[0] = {};
+    in[0].missile = true;
+    w.step(in);
+    bool bang = false;
+    for (int i = 0; i < 180; ++i) { w.step({}); for (const Event& e : w.events) bang |= e.type == EventType::Blast && e.pos.x > 780; }
+    CHECK(bang && w.missiles.empty());
+}
+
+static void walls_hold_everything() {
+    for (uint64_t seed = 1; seed <= 10; ++seed) {
+        MatchConfig cfg;
+        cfg.world.seed = seed;
+        cfg.world.centre = Centre(seed % 5);
+        cfg.world.comets = 3;
+        cfg.world.walls = true;
+        cfg.rule = Rule::Timed;
+        cfg.time_limit = 60;
+        Match m(cfg);
+        for (int i = 0; i < 8; ++i) m.add("b", true, Skill(i % 3), i);
+        m.start();
+        std::array<Ship, kMaxShips> was = m.world().ships;
+        auto in = [](Vec2 p, float slack = 0) { return std::abs(p.x) <= kArenaW / 2 + slack && std::abs(p.y) <= kArenaH / 2 + slack; };
+        while (m.phase() != Phase::Done) {
+            m.step({});
+            const World& w = m.world();
+            for (size_t i = 0; i < w.ships.size(); ++i) {
+                const Ship& s = w.ships[i];
+                if (!s.alive) continue;
+                for (int k = 0; k < kModules; ++k)
+                    if (s.mod[size_t(k)].attached) for (Vec2 v : module_specs()[size_t(k)].shape) CHECK(in(s.pos + Rot(s.angle).to_world(v), 0.1f));
+                if (was[i].alive) CHECK(len(s.pos - was[i].pos) < 60); // no jumps
+            }
+            for (const Comet& c : w.comets) { const Outline o = c.turned(); if (c.apart > 0.1f) for (Vec2 v : o.points()) CHECK(in(c.pos + v, 0.1f)); }
+            for (const Bullet& b : w.bullets) CHECK(in(b.pos));
+            for (const Missile& k : w.missiles) CHECK(in(k.pos));
+            was = w.ships;
+            if (failures > 20) return;
+        }
+    }
+}
+
 static void every_bullet_hit_hurts() {
     World w = arena();
     w.spawn_ship(0, 0, {-150, 0}, 0);
@@ -193,6 +293,27 @@ static void losing_modules_changes_the_ship() {
     CHECK(!s.alive);
 }
 
+static void a_lost_wing_bars_one_turn() {
+    for (bool left : {true, false}) {
+        auto spin = [&](std::initializer_list<Module> lost, float turn) {
+            World w = arena();
+            w.spawn_ship(0, 0, {0, 0}, 0);
+            for (Module m : lost) w.damage(w.ships[0], m, 100, -1);
+            w.ships[0].spin = 0;
+            Inputs in{};
+            in[0].turn = turn;
+            for (int i = 0; i < 40; ++i) w.step(in);
+            return w.ships[0].spin;
+        };
+        const Module wing = left ? Module::InnerL : Module::InnerR, tip = left ? Module::OuterL : Module::OuterR;
+        const float barred = left ? -1.0f : 1.0f, full = std::abs(spin({}, barred));
+        CHECK(near(spin({wing}, barred), 0, 0.02f));
+        CHECK(spin({wing}, -barred) * -barred > 0.95f * full);
+        CHECK(near(std::abs(spin({tip}, barred)) / full, tune::kSteerNoTip, 0.03f));
+        CHECK(std::abs(spin({Module::InnerL, Module::InnerR}, barred)) > 0.3f * full); // never helpless
+    }
+}
+
 static void one_engine_is_still_flyable() {
     World w = arena();
     w.spawn_ship(0, 0, {0, 0}, 0);
@@ -222,6 +343,21 @@ static void flight() {
     float v = len(w.ships[0].vel);
     for (int i = 0; i < 60; ++i) w.step(in);
     CHECK(len(w.ships[0].vel) > 0.7f * v); // coasting keeps momentum
+}
+
+static void partial_controls() {
+    float turned[2], pushed[2], backed[2];
+    for (int half = 0; half < 2; ++half) {
+        const float much = half ? 0.5f : 1.0f;
+        World w = arena();
+        for (int i = 0; i < 3; ++i) w.spawn_ship(i, i, {0, 200.0f * float(i - 1)}, 0);
+        Inputs in{};
+        in[0].turn = in[1].thrust = in[2].reverse = much;
+        for (int i = 0; i < 20; ++i) w.step(in);
+        turned[half] = w.ships[0].spin; pushed[half] = w.ships[1].vel.x; backed[half] = w.ships[2].vel.x;
+    }
+    CHECK(near(turned[1] / turned[0], 0.5f, 0.05f) && near(pushed[1] / pushed[0], 0.5f, 0.05f) && near(backed[1] / backed[0], 0.5f, 0.05f));
+    CHECK(pushed[0] > 0 && backed[0] < 0);
 }
 
 static void reversing() {
@@ -613,10 +749,11 @@ static void everything_stays_finite() {
 int main() {
     const std::pair<const char*, std::function<void()>> all[] = {
         {"wrapping", wrapping}, {"hits across the edge", hits_across_the_edge},
+        {"walls bounce", walls_bounce}, {"nothing reaches through walls", nothing_reaches_through_walls}, {"walls hold everything", walls_hold_everything},
         {"every bullet hit hurts", every_bullet_hit_hurts}, {"no tunnelling", no_tunnelling},
         {"rocks break along their seams", rocks_break_along_their_seams}, {"broken edges fit together", broken_edges_fit_together}, {"rock shapes are solid", rock_shapes_are_solid},
         {"losing modules changes the ship", losing_modules_changes_the_ship},
-        {"one engine is still flyable", one_engine_is_still_flyable}, {"flight", flight}, {"reversing", reversing}, {"homing", homing},
+        {"a lost wing bars one turn", a_lost_wing_bars_one_turn}, {"one engine is still flyable", one_engine_is_still_flyable}, {"flight", flight}, {"partial controls", partial_controls}, {"reversing", reversing}, {"homing", homing},
         {"missile button", missile_button}, {"mine fly-by", mine_fly_by}, {"debris can make debris", debris_can_make_debris}, {"cover breaks the lock", cover_breaks_the_lock}, {"hits turn rocks", hits_turn_rocks}, {"black holes tear rocks apart", black_holes_tear_rocks_apart}, {"wrecks melt down", wrecks_melt_down}, {"bursts", bursts}, {"packs", packs},
         {"centres", centres}, {"comets keep circling", comets_keep_circling}, {"friendly fire", friendly_fire},
         {"repeatable", repeatable}, {"rules", rules}, {"everything stays finite", everything_stays_finite},

@@ -24,8 +24,8 @@ constexpr float kShipReach = 23 * tune::kShipScale; // no module extends further
 // What the pilot asks for. Sent over the network as is.
 struct Input {
     float turn = 0;   // -1 right .. +1 left
-    float thrust = 0; // 0 .. 1
-    bool reverse = false, fire = false, missile = false, mine = false, flare = false, boost = false;
+    float thrust = 0, reverse = 0; // 0 .. 1
+    bool fire = false, missile = false, mine = false, flare = false, boost = false;
 };
 
 struct ModuleState {
@@ -64,7 +64,7 @@ struct Ship {
     // Derived from the surviving modules by refresh().
     float mass = 1, inertia = 1;
     Vec2 com;
-    float thrust_accel = 0, steer = 1, pull = 0; // pull: spin caused by lopsided engines at full thrust
+    float thrust_accel = 0, steer = 1, pull = 0, left = 1, right = 1; // left, right: share of steer that way; pull: spin caused by lopsided engines at full thrust
 
     void spawn(int id, int team, Vec2 pos, float angle);
     void refresh();

@@ -147,6 +147,7 @@ void Remote::apply(Snapshot&& s) {
     if (restart) {
         MatchConfig cfg = room.config.match(1);
         cfg.world.centre = s.centre;
+        cfg.world.walls = s.walls;
         match_ = std::make_unique<Match>(cfg);
         now_ = std::make_unique<World>(cfg.world);
         ship_off_ = {};
@@ -245,11 +246,11 @@ void Remote::present() {
     shown = *now_;
     for (int i = 0; i < kMaxShips; ++i) {
         Ship& s = shown.ships[size_t(i)];
-        s.pos = wrap(s.pos + ship_off_[size_t(i)].at);
+        s.pos = shown.inside(s.pos + ship_off_[size_t(i)].at);
         s.angle = wrap_angle(s.angle + ship_off_[size_t(i)].angle);
     }
     for (Comet& c : shown.comets)
-        if (auto it = rock_off_.find(c.id); it != rock_off_.end()) { c.pos = wrap(c.pos + it->second.at); c.angle = wrap_angle(c.angle + it->second.angle); }
+        if (auto it = rock_off_.find(c.id); it != rock_off_.end()) { c.pos = shown.inside(c.pos + it->second.at); c.angle = wrap_angle(c.angle + it->second.angle); }
     shown.events.insert(shown.events.end(), arrived_.begin(), arrived_.end());
     arrived_.clear();
     match_->mirror(standing_, seats_);

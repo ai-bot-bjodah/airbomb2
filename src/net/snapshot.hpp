@@ -28,6 +28,7 @@ struct Snapshot {
     int pilot = -1;
     sim::Match::Standing standing;
     sim::Centre centre = sim::Centre::Empty;
+    bool walls = false;
     std::array<sim::Ship, sim::kMaxShips> ships;
     sim::Inputs inputs{}; // what the pilots were doing
     std::vector<sim::Bullet> bullets;

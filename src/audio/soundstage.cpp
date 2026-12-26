@@ -13,7 +13,7 @@ void Soundstage::tick(const World& w, unsigned locals) {
     auto mine = [&](int ship) { return ship >= 0 && (locals >> ship & 1); };
     for (const Event& e : w.events) {
         // The whole arena is on screen, so sounds pan by screen position. Your own are louder.
-        const float pan = wrap(e.pos).x / (kArenaW / 2), near = mine(e.ship) ? 1.0f : 0.55f;
+        const float pan = e.pos.x / (kArenaW / 2), near = mine(e.ship) ? 1.0f : 0.55f;
         auto play = [&](Sfx s, float gain, float excite) { synth.play(s, gain, pan); heat_ += excite; };
         switch (e.type) {
         case EventType::Shot: play(Sfx::Shot, near * 0.8f, 0.006f); break;
@@ -52,7 +52,7 @@ void Soundstage::tick(const World& w, unsigned locals) {
         if (ship.critical()) s.fire = 1.6f;
         if (ship.lock_target >= 0) lock = std::max(lock, ship.lock);
         for (const Missile& m : w.missiles)
-            if (m.target == ship.id && m.flare < 0) danger = std::min(danger, dist(m.pos, ship.pos));
+            if (m.target == ship.id && m.flare < 0) danger = std::min(danger, w.distance(m.pos, ship.pos));
     }
     for (const Mine& m : w.mines) { // beeps on the same rhythm as the blinking light
         auto beat = [](float age) { float t = age / tune::kMineFuse; return std::floor(t * t * 9); };

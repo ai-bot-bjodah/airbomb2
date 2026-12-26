@@ -25,15 +25,25 @@ Vec2 intercept(Vec2 r, Vec2 v, float speed, float lead, float& time) {
     time = a > 1 ? (b + std::sqrt(b * b + a * c)) / a : 10.0f;
     return r + v * (time * lead);
 }
+
+// Running away into a wall gains nothing: turn along it instead.
+Vec2 off_the_wall(const World& w, Vec2 at, Vec2 dir) {
+    if (!w.config().walls) return dir;
+    if (std::abs(at.x) > kArenaW / 2 - 90 && at.x * dir.x > 0) dir.x *= -0.5f;
+    if (std::abs(at.y) > kArenaH / 2 - 90 && at.y * dir.y > 0) dir.y *= -0.5f;
+    return dir;
+}
 } // namespace
 
 Bot::Bot(Skill skill, uint64_t seed) : skill_(skill), rng_(seed), mine_wait_(kTraits[int(skill)].mine_gap) {}
 
 float Bot::face(const Ship& s, Vec2 dir, float thrust) const {
     float err = wrap_angle(heading(dir) - s.angle);
+    // Without a wing, one way is barred: go round the other way, unless nearly there.
+    if (std::abs(err) > 0.3f && (err > 0 ? s.left : s.right) <= 0) err -= std::copysign(kTau, err);
     float want = err * 7 - s.pull * thrust / kTurnResponse; // lean against lopsided engines
     const float most = kTraits[int(skill_)].agility;
-    return std::clamp(want / (kTurnRate * s.steer), -most, most);
+    return std::clamp(want / (kTurnRate * s.steer * std::max(want > 0 ? s.left : s.right, 0.1f)), -most, most);
 }
 
 Bot::Danger Bot::look_ahead(const World& w, const Ship& s) const {
@@ -41,7 +51,7 @@ Bot::Danger Bot::look_ahead(const World& w, const Ship& s) const {
     Danger worst;
     // `early` looks further ahead and reacts sooner, for things that are deadly and pull us in.
     auto check = [&](Vec2 pos, Vec2 vel, float radius, bool comet, float early = 1) {
-        Vec2 r = delta(s.pos, pos), v = vel - s.vel;
+        Vec2 r = w.to(s.pos, pos), v = vel - s.vel;
         float vv = len2(v), t = vv > 1 ? std::clamp(-dot(r, v) / vv, 0.0f, horizon * early) : 0.0f;
         Vec2 miss = r + v * t; // from us to the obstacle at the closest point
         float gap = len(miss);
@@ -60,7 +70,7 @@ Bot::Danger Bot::look_ahead(const World& w, const Ship& s) const {
         // Out of the blast before the fuse runs out, or it hurts. Slower pilots notice later.
         if (!w.can_hurt(m.owner, s) || m.age < float(kTraits[int(skill_)].react) * kDt) continue;
         const float left = kMineFuse - m.age;
-        const Vec2 r = delta(m.pos, s.pos), then = r + (s.vel - m.vel) * left;
+        const Vec2 r = w.to(m.pos, s.pos), then = r + (s.vel - m.vel) * left;
         if (len(then) > kMineBlast + 30) continue;
         // Right on top of it every way out is equally long, so keep the one we already have.
         const Vec2 out = unit(r) * std::min(1.0f, len(r) / 90) + s.forward() * 0.8f + s.vel * 0.004f;
@@ -74,7 +84,7 @@ void Bot::observe(const World& w, const Ship& s) {
     int pick = -1;
     for (const Ship& o : w.ships) {
         if (!o.alive || !w.hostile(s.id, o.id)) continue;
-        float cost = dist(s.pos, o.pos) + 140 * std::abs(wrap_angle(heading(delta(s.pos, o.pos)) - s.angle)) / kPi
+        float cost = w.distance(s.pos, o.pos) + 140 * std::abs(wrap_angle(heading(w.to(s.pos, o.pos)) - s.angle)) / kPi
                      + 120 * o.hull() - (o.id == target_ ? 90.0f : 0.0f) - (o.id == s.last_hit_by ? 40.0f : 0.0f);
         if (cost < best) { best = cost; pick = o.id; }
     }
@@ -85,7 +95,7 @@ void Bot::observe(const World& w, const Ship& s) {
 
 bool Bot::clear_shot(const World& w, const Ship& s, Vec2 dir, float range) const {
     auto blocks = [&](Vec2 pos, float radius) {
-        Vec2 r = delta(s.pos, pos);
+        Vec2 r = w.to(s.pos, pos);
         float along = dot(r, dir);
         return along > 0 && along < range && std::abs(cross(dir, r)) < radius;
     };
@@ -108,13 +118,13 @@ Input Bot::think(const World& w, int self) {
     float impact = 1e9f;
     for (const Missile& m : w.missiles) {
         if (m.target != self || m.flare >= 0) continue;
-        Vec2 r = delta(m.pos, s.pos);
+        Vec2 r = w.to(m.pos, s.pos);
         float t = len(r) / std::max(dot(m.vel - s.vel, unit(r)), 120.0f);
         if (t < impact) { impact = t; threat = &m; }
     }
     const Danger danger = look_ahead(w, s);
 
-    Vec2 r = delta(s.pos, seen_pos_ + seen_vel_ * float(w.time() - seen_at_));
+    Vec2 r = w.to(s.pos, seen_pos_ + seen_vel_ * float(w.time() - seen_at_));
     const float range = target_ >= 0 ? len(r) : 1e9f;
     const Vec2 closing = seen_vel_ - s.vel;
     if (target_ >= 0 && break_left_ <= 0 && break_wait_ <= 0) {
@@ -134,7 +144,7 @@ Input Bot::think(const World& w, int self) {
     float pack_range = s.critical() ? 900.0f : 380.0f; // a wreck has nothing better to do
     for (const Pack& p : w.packs) {
         const bool useful = p.kind == PackKind::Repair ? s.hull() < 0.75f : s.missiles() < 2;
-        float d = dist(s.pos, p.pos);
+        float d = w.distance(s.pos, p.pos);
         if (useful && d < pack_range && d / 150 < p.life) { pack_range = d; wanted = &p; }
     }
 
@@ -150,8 +160,9 @@ Input Bot::think(const World& w, int self) {
     switch (mode_) {
     case Mode::Evade: {
         // Put the missile on the beam: it has to turn hardest there.
-        Vec2 los = unit(delta(threat->pos, s.pos)), side = perp(los);
+        Vec2 los = unit(w.to(threat->pos, s.pos)), side = perp(los);
         Vec2 dir = side * (dot(side, s.forward()) >= 0 ? 1.0f : -1.0f) + los * 0.35f;
+        dir = off_the_wall(w, s.pos, dir);
         in.thrust = 1;
         in.turn = face(s, dir, 1);
         in.boost = impact < 0.8f && s.boost_wait <= 0 && dot(unit(dir), s.forward()) > 0.6f;
@@ -168,10 +179,10 @@ Input Bot::think(const World& w, int self) {
     }
     case Mode::BreakOff:
         in.thrust = 1;
-        in.turn = face(s, break_dir_, 1);
+        in.turn = face(s, off_the_wall(w, s.pos, break_dir_), 1);
         break;
     case Mode::Collect: {
-        Vec2 go = delta(s.pos, wanted->pos) + (wanted->vel - s.vel) * 0.9f; // cancel drift on the way
+        Vec2 go = w.to(s.pos, wanted->pos) + (wanted->vel - s.vel) * 0.9f; // cancel drift on the way
         in.thrust = dot(unit(go), s.forward()) > 0.5f ? 1.0f : 0.0f;
         in.turn = face(s, go, in.thrust);
         break;

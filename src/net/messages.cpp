@@ -5,7 +5,7 @@ namespace net {
 using namespace sim;
 
 void RoomConfig::write(Writer& w) const {
-    w.u8(unsigned(teams) | unsigned(friendly_fire) << 1 | unsigned(rule) << 2);
+    w.u8(unsigned(teams) | unsigned(friendly_fire) << 1 | unsigned(rule) << 2 | unsigned(walls) << 3);
     w.u8(unsigned(centre));
     w.u8(unsigned(comets));
     w.u8(unsigned(bots));
@@ -18,6 +18,7 @@ void RoomConfig::read(Reader& r) {
     teams = flags & 1;
     friendly_fire = flags & 2;
     rule = flags & 4 ? Rule::Timed : Rule::Rounds;
+    walls = flags & 8;
     centre = Centre(std::min(r.u8(), unsigned(kCentreChoices - 1)));
     comets = int(std::min(r.u8(), 3u));
     bots = int(std::min(r.u8(), unsigned(kMaxShips - 1)));
@@ -29,6 +30,7 @@ MatchConfig RoomConfig::match(uint64_t seed) const {
     MatchConfig m;
     m.world.seed = seed;
     m.world.centre = centre;
+    m.world.walls = walls;
     m.world.comets = comets;
     m.world.friendly_fire = friendly_fire;
     m.teams = teams;
@@ -76,15 +78,16 @@ void write_input(Writer& w, uint32_t seq, const Input& in) {
     w.u32(seq);
     w.sunit(in.turn);
     w.unit(in.thrust);
-    w.u8(unsigned(in.reverse) | unsigned(in.fire) << 1 | unsigned(in.missile) << 2 | unsigned(in.mine) << 3 | unsigned(in.flare) << 4 | unsigned(in.boost) << 5);
+    w.unit(in.reverse);
+    w.u8(unsigned(in.fire) << 1 | unsigned(in.missile) << 2 | unsigned(in.mine) << 3 | unsigned(in.flare) << 4 | unsigned(in.boost) << 5);
 }
 
 Input read_input(Reader& r) {
     Input in;
     in.turn = r.sunit();
     in.thrust = r.unit();
+    in.reverse = r.unit();
     const unsigned f = r.u8();
-    in.reverse = f & 1;
     in.fire = f & 2;
     in.missile = f & 4;
     in.mine = f & 8;

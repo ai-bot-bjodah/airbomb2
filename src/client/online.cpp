@@ -46,7 +46,7 @@ constexpr bool kWeb = false;
 const Colour kLit{1, 0.88f, 0.55f, 1}, kPlain{0.68f, 0.75f, 0.86f, 1}, kOff{0.40f, 0.45f, 0.54f, 1}, kHint{0.55f, 0.62f, 0.74f, 1}, kWarn{1, 0.55f, 0.4f, 1};
 constexpr float kMid = render::kViewW / 2, kStep = 40;
 constexpr const char* kCentres[] = {"EMPTY", "STAR", "DOUBLE STAR", "BLACK HOLE", "RANDOM"};
-enum Setting { Sides, FriendlyFire, Rules, CentreIs, Rocks, Bots, SkillIs, kSettings };
+enum Setting { Sides, FriendlyFire, Rules, CentreIs, Edges, Rocks, Bots, SkillIs, kSettings };
 
 std::string upper(std::string s) {
     for (size_t i = 0; i < s.size(); ++i) {
@@ -220,6 +220,7 @@ std::vector<Online::Item> Online::items() const {
         if (c.teams) row(Act::Option, "FRIENDLY FIRE", c.friendly_fire ? "ON" : "OFF", FriendlyFire, host);
         row(Act::Option, "RULES", c.rule == Rule::Timed ? "4 MINUTES, RESPAWN" : "FIRST TO 3 ROUNDS", Rules, host);
         row(Act::Option, "ARENA CENTRE", kCentres[int(c.centre)], CentreIs, host);
+        row(Act::Option, "ARENA EDGES", c.walls ? "BOUNCY WALLS" : "WRAP AROUND", Edges, host);
         constexpr const char* rocks[] = {"NONE", "FEW", "SOME", "MANY"};
         row(Act::Option, "COMETS AND METEORS", rocks[c.comets], Rocks, host);
         row(Act::Option, "BOTS", std::to_string(c.bots), Bots, host);
@@ -240,6 +241,7 @@ void Online::change(int option, int by) {
     case FriendlyFire: c.friendly_fire = !c.friendly_fire; break;
     case Rules: c.rule = c.rule == Rule::Timed ? Rule::Rounds : Rule::Timed; break;
     case CentreIs: c.centre = Centre(turn(int(c.centre), kCentreChoices)); break;
+    case Edges: c.walls = !c.walls; break;
     case Rocks: c.comets = turn(c.comets, 4); break;
     case Bots: c.bots = turn(c.bots, kMaxShips + 1 - int(remote.room.members.size())); break;
     case SkillIs: c.skill = Skill(turn(int(c.skill), 3)); break;

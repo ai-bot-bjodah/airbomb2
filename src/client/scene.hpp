@@ -6,6 +6,7 @@
 namespace client {
 
 Colour team_colour(int team);
+Colour accent_colour(int mate); // tells ships of one team apart
 
 // Turns the state of a match into pictures.
 class Scene {
@@ -34,6 +35,12 @@ private:
     void draw_hud(render::Renderer& r, const sim::Match& m, unsigned locals);
     void flash(sim::Vec2 at, float reach, Colour c, float life) { flashes_.push_back({at, reach, c, life, life}); }
 
+    // Effects near an edge continue on the other side, or are lost behind the wall.
+    sim::Vec2 fold(sim::Vec2 p) const { return walls_ ? p : sim::wrap(p); }
+    bool walls_ = false;
+    Colour trim(const sim::Ship& s) const; // the colour of its nose, fins, wing tips and ring
+
+    std::array<int, sim::kMaxShips> mate_{}; // place within the team, or -1 for a ship on its own side
     struct Flash { sim::Vec2 at; float reach; Colour power; float left, life; };
     Particles fx_;
     std::vector<Flash> flashes_;

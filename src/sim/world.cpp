@@ -79,7 +79,7 @@ const Body* World::body_at(Vec2 p, float margin) const {
 }
 
 bool World::line_of_sight(Vec2 a, Vec2 b) const {
-    const Vec2 line = delta(a, b);
+    const Vec2 line = to(a, b);
     for (const Body& k : bodies()) if (sweep_circle(a, line, k.pos, k.radius)) return false;
     for (const Comet& c : comets)
         if (c.hp > 0 && c.solid() && 2 * c.radius >= kShipLength && c.hit(a, line)) return false;
@@ -88,7 +88,7 @@ bool World::line_of_sight(Vec2 a, Vec2 b) const {
 
 float World::clearance(Vec2 at) const {
     float best = 1e9f;
-    for (const Ship& s : ships) if (s.alive) best = std::min(best, dist(at, s.pos));
+    for (const Ship& s : ships) if (s.alive) best = std::min(best, distance(at, s.pos));
     for (const Body& b : bodies()) best = std::min(best, dist(at, b.pos) - b.radius);
     return best;
 }
@@ -99,6 +99,80 @@ void World::spawn_ship(int slot, int team, Vec2 pos, float angle) {
 }
 
 void World::remove_ship(int slot) { ships[slot] = Ship{}; }
+
+// --- walls ----------------------------------------------------------------------------------
+
+namespace {
+constexpr Vec2 kOutwards[4] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+float wall_at(Vec2 out) { return out.x != 0 ? kArenaW / 2 : kArenaH / 2; }
+
+struct Lean { float depth = -1e9f; Vec2 at; }; // how far a shape sticks out, and where, relative to its origin
+Lean lean(std::span<const Vec2> corners, Vec2 pos, Vec2 out) {
+    Lean l;
+    for (Vec2 v : corners) l.depth = std::max(l.depth, dot(pos + v, out) - wall_at(out));
+    int n = 0;
+    for (Vec2 v : corners) if (dot(pos + v, out) - wall_at(out) > l.depth - 0.8f) { l.at += v; ++n; } // a flat side rests on its middle
+    l.at = l.at / float(std::max(n, 1));
+    return l;
+}
+}
+
+Vec2 World::inside(Vec2 p, float margin) const {
+    if (!cfg_.walls) return wrap(p);
+    return {std::clamp(p.x, margin - kArenaW / 2, kArenaW / 2 - margin), std::clamp(p.y, margin - kArenaH / 2, kArenaH / 2 - margin)};
+}
+
+float World::wall_ahead(Vec2 from, Vec2 motion) const {
+    float t = 2;
+    if (cfg_.walls)
+        for (Vec2 out : kOutwards) {
+            const float speed = dot(motion, out), gap = wall_at(out) - dot(from, out);
+            if (speed > 0 && gap < speed) t = std::min(t, std::max(0.0f, gap / speed));
+        }
+    return t;
+}
+
+Vec2 World::bounced(Vec2 pos, Vec2& vel, float radius) const {
+    if (cfg_.walls)
+        for (Vec2 out : kOutwards) {
+            const float depth = dot(pos, out) + radius - wall_at(out), speed = dot(vel, out);
+            if (depth <= 0) continue;
+            pos -= out * depth;
+            if (speed > 0) vel -= out * (speed * (1 + kWallBounce));
+        }
+    return pos;
+}
+
+void World::hold(Ship& s) {
+    if (!cfg_.walls || (std::abs(s.pos.x) + kShipReach < kArenaW / 2 && std::abs(s.pos.y) + kShipReach < kArenaH / 2)) return;
+    const Rot r(s.angle);
+    std::array<Vec2, size_t(kModules) * 4> corners;
+    size_t n = 0;
+    for (int i = 0; i < kModules; ++i)
+        if (s.mod[size_t(i)].attached) for (Vec2 v : module_specs()[size_t(i)].shape) corners[n++] = r.to_world(v);
+    for (Vec2 out : kOutwards) {
+        const Lean l = lean({corners.data(), n}, s.pos, out);
+        if (l.depth <= 0) continue;
+        s.pos -= out * l.depth;
+        const float speed = dot(s.vel, out);
+        if (speed <= 0) continue;
+        const float change = speed * (speed > 15 ? 1 + kWallBounce : 1.0f); // leaning on it does not rattle
+        s.vel -= out * change;
+        s.spin += std::clamp(cross(l.at - r.to_world(s.com), out * (-change * s.mass)) / s.inertia * 0.35f, -5.0f, 5.0f);
+        if (speed > kRamFree) emit(EventType::Ram, s.pos + l.at, s.vel, speed * 0.008f, s.id);
+    }
+}
+
+void World::hold(Comet& c) {
+    if (!cfg_.walls || (std::abs(c.pos.x) + c.reach < kArenaW / 2 && std::abs(c.pos.y) + c.reach < kArenaH / 2)) return;
+    const Outline corners = c.turned();
+    for (Vec2 out : kOutwards) {
+        const Lean l = lean(corners.points(), c.pos, out);
+        if (l.depth <= 0) continue;
+        c.pos -= out * l.depth;
+        if (const float speed = dot(c.vel, out); speed > 0) c.push(c.pos + l.at, out * (-speed * (1 + kWallBounce) * c.mass()));
+    }
+}
 
 // --- damage ---------------------------------------------------------------------------------
 
@@ -180,16 +254,16 @@ void World::run_blasts() {
         };
         emit(EventType::Blast, b.at, {}, b.radius);
         for (Ship& s : ships) {
-            if (!s.alive || dist(b.at, s.pos) > b.radius + kShipReach || !can_hurt(b.by, s)) continue;
-            s.vel += unit(delta(b.at, s.pos)) * (std::min(9 * b.amount, 150.0f) * (1 - dist(b.at, s.pos) / (b.radius + kShipReach)));
+            if (!s.alive || distance(b.at, s.pos) > b.radius + kShipReach || !can_hurt(b.by, s)) continue;
+            s.vel += unit(to(b.at, s.pos)) * (std::min(9 * b.amount, 150.0f) * (1 - distance(b.at, s.pos) / (b.radius + kShipReach)));
             std::array<float, kModules> hurt{};
             for (int m = 0; m < kModules; ++m)
                 if (s.mod[m].attached)
-                    hurt[m] = b.amount * 0.4f * force(dist(b.at, s.world(module_specs()[m].centre)));
+                    hurt[m] = b.amount * 0.4f * force(distance(b.at, s.world(module_specs()[m].centre)));
             for (int m = kModules - 1; m >= 0; --m) damage(s, Module(m), hurt[m], b.by);
         }
         for (Comet& c : comets) {
-            float d = dist(b.at, c.pos) - c.radius;
+            float d = distance(b.at, c.pos) - c.radius;
             if (c.hp > 0 && c.solid() && d < b.radius) hurt_comet(c, b.amount * force(d), b.at);
         }
     }
@@ -232,9 +306,9 @@ void World::update_lock(Ship& s, bool held) {
     if (s.missiles() == 0) { s.lock = 0; s.lock_target = -1; return; }
 
     // Keep the current target while it stays in the cone, otherwise take the one closest to the nose.
-    auto off_nose = [&](const Ship& t) { return std::abs(wrap_angle(heading(delta(s.pos, t.pos)) - s.angle)); };
+    auto off_nose = [&](const Ship& t) { return std::abs(wrap_angle(heading(to(s.pos, t.pos)) - s.angle)); };
     auto visible = [&](int i) {
-        return ships[i].alive && hostile(s.id, i) && dist(s.pos, ships[i].pos) < kLockRange && off_nose(ships[i]) < kLockCone &&
+        return ships[i].alive && hostile(s.id, i) && distance(s.pos, ships[i].pos) < kLockRange && off_nose(ships[i]) < kLockCone &&
                line_of_sight(s.pos, ships[i].pos);
     };
     if (s.lock_target >= 0 && !line_of_sight(s.pos, ships[s.lock_target].pos)) { // cover breaks the lock at once
@@ -268,7 +342,7 @@ void World::launch(Ship& s, int target) {
     Missile m;
     m.id = next_id_++;
     m.owner = s.id;
-    m.pos = s.world(Vec2{8, side ? -14.25f : 14.25f} * kShipScale);
+    m.pos = mount(s, Vec2{8, side ? -14.25f : 14.25f} * kShipScale);
     m.vel = s.vel + s.forward() * kMissileKick;
     m.angle = s.angle;
     m.life = kMissileLife;
@@ -302,7 +376,7 @@ void World::weapons(Ship& s, const Input& in) {
         s.cannon_wait = --s.burst > 0 ? kCannonInterval : kBurstPause;
         s.heat += kHeatPerShot;
         if (s.heat >= 1) { s.heat = 1; s.overheated = true; emit(EventType::Overheat, s.pos, s.vel, 0, s.id); }
-        Vec2 at = s.world({(nose ? 22.0f : 10.0f) * kShipScale, 0});
+        Vec2 at = mount(s, {(nose ? 22.0f : 10.0f) * kShipScale, 0});
         Rng luck(uint64_t(ticks_) * 8 + uint64_t(s.id)); // the same for server and client
         float a = s.angle + luck.gauss() * (nose ? kCannonSpread : kBrokenNoseSpread);
         bullets.push_back({at, s.vel + polar(a, kBulletSpeed), kBulletLife, s.id});
@@ -312,18 +386,18 @@ void World::weapons(Ship& s, const Input& in) {
     if (in.mine && s.mine_wait <= 0 && s.mines > 0) {
         --s.mines;
         s.mine_wait = kMineInterval;
-        Vec2 at = s.world({-24 * kShipScale, 0});
+        Vec2 at = mount(s, {-24 * kShipScale, 0});
         mines.push_back({next_id_++, s.id, at, s.vel * kMineCarry, 0});
         emit(EventType::MineDrop, at, s.vel, 0, s.id);
     }
     if (in.flare && s.flare_wait <= 0 && s.flares > 0) {
         --s.flares;
         s.flare_wait = kFlareInterval;
-        Vec2 at = s.world({-20 * kShipScale, 0});
+        Vec2 at = mount(s, {-20 * kShipScale, 0});
         float side = ticks_ & 1 ? 1.0f : -1.0f;
         flares.push_back({next_id_++, s.id, at, s.vel * 0.6f - s.forward() * 60 + perp(s.forward()) * (side * 70), kFlareLife});
         for (Missile& m : missiles)
-            if (!forecast_ && m.target == s.id && dist(m.pos, at) < kFlareRange && rng_.chance(kFlareChance)) m.flare = flares.back().id;
+            if (!forecast_ && m.target == s.id && distance(m.pos, at) < kFlareRange && rng_.chance(kFlareChance)) m.flare = flares.back().id;
         emit(EventType::FlareDrop, at, s.vel, 0, s.id);
     }
 }
@@ -334,7 +408,8 @@ void World::move_bullets() {
     for (Bullet& b : bullets) {
         b.vel += gravity(b.pos) * kDt;
         Vec2 step = b.vel * kDt;
-        float best = 2;
+        const float wall = wall_ahead(b.pos, step);
+        float best = wall;
         int kind = 0, index = 0;
         Module module{};
         for (Ship& s : ships) {
@@ -347,8 +422,9 @@ void World::move_bullets() {
             if (c.hp <= 0 || !c.solid()) continue;
             if (auto t = c.hit(b.pos, step); t && *t < best) { best = *t; kind = 2; index = int(i); }
         }
-        Vec2 at = wrap(b.pos + step * std::min(best, 1.0f));
-        b.pos = wrap(b.pos + step);
+        Vec2 at = inside(b.pos + step * std::min(best, 1.0f));
+        const Vec2 flying = b.vel;
+        b.pos = inside(bounced(b.pos + step, b.vel, 1)); // ricochets
         b.life -= kDt;
         if (kind == 0) {
             if (body_at(b.pos)) b.life = 0;
@@ -357,10 +433,10 @@ void World::move_bullets() {
         b.life = 0;
         if (kind == 1) {
             ++stats[b.owner].bullet_hits;
-            emit(EventType::Hit, at, b.vel, kBulletDamage, index, int(module));
+            emit(EventType::Hit, at, flying, kBulletDamage, index, int(module));
             damage(ships[index], module, kBulletDamage, b.owner);
         } else {
-            comets[index].push(at, (b.vel - comets[index].vel) * kBulletMass);
+            comets[index].push(at, (flying - comets[index].vel) * kBulletMass);
             hurt_comet(comets[index], kBulletDamage, at);
         }
     }
@@ -378,7 +454,7 @@ void World::move_missiles() {
         }
         const float flown = kMissileLife - m.life;
         if (goal && flown > kMissileArm) {
-            Vec2 r = delta(m.pos, goal->first), v = goal->second - m.vel;
+            Vec2 r = to(m.pos, goal->first), v = goal->second - m.vel;
             float sight = cross(r, v) / std::max(len2(r), 100.0f);
             float off = wrap_angle(heading(r) - m.angle);
             float rate = kMissileNav * sight + 2.5f * off;
@@ -393,7 +469,8 @@ void World::move_missiles() {
 
         Vec2 step = m.vel * kDt;
         m.life -= kDt;
-        float best = 2;
+        const float wall = wall_ahead(m.pos, step);
+        float best = wall;
         int ship = -1;
         Comet* rock = nullptr;
         Module module{};
@@ -402,11 +479,11 @@ void World::move_missiles() {
             Vec2 rel = step - s.vel * kDt;
             if (auto h = s.trace(m.pos + step - rel, rel); h && h->t < best) { best = h->t; ship = s.id; module = h->module; }
         }
-        bool bang = false;
+        bool bang = wall <= 1; // missiles do not bounce
         for (Comet& c : comets)
             if (c.hp > 0 && c.solid())
                 if (auto t = c.hit(m.pos, step); t && *t < best) { best = *t; ship = -1; rock = &c; bang = true; }
-        m.pos = wrap(m.pos + step * std::min(best, 1.0f));
+        m.pos = inside(m.pos + step * std::min(best, 1.0f));
         if (rock) rock->push(m.pos, (m.vel - rock->vel) * kMissileMass);
         if (ship >= 0) {
             ++stats[m.owner].missile_hits;
@@ -414,7 +491,7 @@ void World::move_missiles() {
             damage(ships[ship], module, kMissileDamage, m.owner);
             bang = true;
         }
-        if (m.flare >= 0 && goal && dist(m.pos, goal->first) < 14) bang = true;
+        if (m.flare >= 0 && goal && distance(m.pos, goal->first) < 14) bang = true;
         if (body_at(m.pos)) { swallow(m.pos, m.vel, 7); m.life = -1; }
         else if (bang || m.life <= 0) {
             blasts_.push_back({m.pos, kMissileBlast, kMissileBlastDamage, m.owner});
@@ -427,7 +504,7 @@ void World::move_missiles() {
 void World::move_mines() {
     for (Mine& m : mines) {
         m.vel = (m.vel + gravity(m.pos) * (0.25f * kDt)) * (1 - 0.8f * kDt);
-        m.pos = wrap(m.pos + m.vel * kDt);
+        m.pos = inside(bounced(m.pos + m.vel * kDt, m.vel, 6));
         m.age += kDt;
         if (body_at(m.pos)) { swallow(m.pos, m.vel, 8); m.age = -1; }
         else if (m.age >= kMineFuse && forecast_) m.age = kMineFuse; // the bang comes from the server
@@ -441,7 +518,7 @@ void World::move_mines() {
 void World::move_flares() {
     for (Flare& f : flares) {
         f.vel = (f.vel + gravity(f.pos) * kDt) * (1 - 0.8f * kDt);
-        f.pos = wrap(f.pos + f.vel * kDt);
+        f.pos = inside(bounced(f.pos + f.vel * kDt, f.vel, 2));
         f.life -= kDt;
     }
     std::erase_if(flares, [](const Flare& f) { return f.life <= 0; });
@@ -454,16 +531,17 @@ void World::move_debris() {
         Debris& d = debris[i];
         d.vel = (d.vel + gravity(d.pos) * kDt) * (1 - 0.06f * kDt);
         Vec2 c = module_specs()[int(d.module)].centre; // debris spins about its own middle
-        Vec2 mid = d.pos + Rot(d.angle).to_world(c) + d.vel * kDt;
+        Vec2 mid = bounced(d.pos + Rot(d.angle).to_world(c) + d.vel * kDt, d.vel, 5);
         d.angle = wrap_angle(d.angle + d.spin * kDt);
-        d.pos = wrap(mid - Rot(d.angle).to_world(c));
+        d.pos = mid - Rot(d.angle).to_world(c);
+        if (!cfg_.walls) d.pos = wrap(d.pos); // the middle is inside; the origin it is drawn from need not be
         d.life -= kDt;
         if (!forecast_ && d.burning && rng_.chance(0.25f * kDt)) d.burning = false;
         if (body_at(mid)) { swallow(mid, d.vel, 5); d.life = 0; continue; }
         if (d.spent) continue;
         for (Ship& s : ships) {
             if (!s.alive || (s.id == d.owner && d.life > kDebrisLife * 0.6f)) continue;
-            auto hit = s.touch(wrap(mid), 4);
+            auto hit = s.touch(inside(mid), 4);
             float speed = len(d.vel - s.vel);
             if (!hit || speed < 90) continue;
             d.spent = true;
@@ -487,9 +565,10 @@ void World::add_rock(Rock kind, bool ready) {
     for (int attempt = 0; attempt < 40; ++attempt) {
         float r = rng_.range(170, 375), a = rng_.range(-kPi, kPi);
         Vec2 p = meteor ? Vec2{rng_.range(-kArenaW / 2, kArenaW / 2), rng_.range(-kArenaH / 2, kArenaH / 2)} : polar(a, r);
+        if (cfg_.walls) p = inside(p, 50);
         if (clearance(p) < (ready ? 130.0f : 220.0f)) continue;
         bool blocked = false;
-        for (const Comet& c : comets) blocked |= dist(c.pos, p) < c.reach + 50;
+        for (const Comet& c : comets) blocked |= distance(c.pos, p) < c.reach + 50;
         if (blocked) continue;
         Vec2 v;
         if (meteor) {
@@ -564,7 +643,8 @@ void World::move_comets() {
     for (Comet& c : comets) {
         if (c.hp <= 0) continue;
         c.vel += (c.rock == Rock::Comet ? comet_gravity(c.pos) : gravity(c.pos)) * kDt;
-        c.pos = wrap(c.pos + c.vel * kDt);
+        c.pos = inside(c.pos + c.vel * kDt);
+        hold(c);
         c.angle = wrap_angle(c.angle + c.spin * kDt);
         c.age += kDt;
         c.apart += kDt;
@@ -599,8 +679,8 @@ void World::move_comets() {
             if (!hit) continue;
             const Vec2 n = hit->normal;
             float ma = a.mass(), mb = b.mass(), sum = ma + mb;
-            a.pos = wrap(a.pos - n * (hit->depth * mb / sum));
-            b.pos = wrap(b.pos + n * (hit->depth * ma / sum));
+            a.pos = inside(a.pos - n * (hit->depth * mb / sum));
+            b.pos = inside(b.pos + n * (hit->depth * ma / sum));
             float vn = dot(b.vel - a.vel, n);
             if (vn >= 0) continue;
             float j_ = -1.7f * vn * ma * mb / sum;
@@ -614,8 +694,8 @@ void World::move_comets() {
             auto hit = s.touch(c.pos, c.turned().points(), c.reach);
             if (!hit) continue;
             float mc = c.mass(), sum = mc + s.mass;
-            s.pos = wrap(s.pos - hit->normal * (hit->depth * mc / sum));
-            c.pos = wrap(c.pos + hit->normal * (hit->depth * s.mass / sum));
+            s.pos = inside(s.pos - hit->normal * (hit->depth * mc / sum));
+            c.pos = inside(c.pos + hit->normal * (hit->depth * s.mass / sum));
             float vn = dot(c.vel - s.vel, hit->normal);
             if (vn >= 0) continue;
             float j = -1.45f * vn * mc * s.mass / sum;
@@ -651,11 +731,11 @@ void World::move_comets() {
 void World::move_packs() {
     for (Pack& p : packs) {
         p.vel = (p.vel + gravity(p.pos) * (0.3f * kDt)) * (1 - 0.5f * kDt);
-        p.pos = wrap(p.pos + p.vel * kDt);
+        p.pos = inside(bounced(p.pos + p.vel * kDt, p.vel, 9));
         p.life -= kDt;
         if (body_at(p.pos)) { swallow(p.pos, p.vel, 8); p.life = 0; }
         for (Ship& s : ships) {
-            if (forecast_ || !s.alive || p.life <= 0 || dist(p.pos, s.pos) > kPackReach + kShipReach) continue;
+            if (forecast_ || !s.alive || p.life <= 0 || distance(p.pos, s.pos) > kPackReach + kShipReach) continue;
             if (p.kind == PackKind::Repair) s.repair();
             else s.restock();
             ++stats[s.id].packs;
@@ -674,8 +754,8 @@ void World::collide_ships() {
             auto hit = a.touch(b);
             if (!hit) continue;
             float sum = a.mass + b.mass;
-            a.pos = wrap(a.pos - hit->normal * (hit->depth * b.mass / sum));
-            b.pos = wrap(b.pos + hit->normal * (hit->depth * a.mass / sum));
+            a.pos = inside(a.pos - hit->normal * (hit->depth * b.mass / sum));
+            b.pos = inside(b.pos + hit->normal * (hit->depth * a.mass / sum));
             float vn = dot(b.vel - a.vel, hit->normal);
             if (vn >= 0) continue;
             float k = -1.4f * vn * a.mass * b.mass / sum;
@@ -703,7 +783,10 @@ void World::step(const Inputs& in) {
     for (Ship& s : ships) {
         if (!s.alive) continue;
         bool was = s.boost_left > 0;
+        const Vec2 from = s.pos;
         s.fly(in[s.id], gravity(s.pos));
+        if (cfg_.walls) s.pos = from + delta(from, s.pos); // undo any wrapping
+        hold(s);
         if (!was && s.boost_left > 0) emit(EventType::Boost, s.pos, s.vel, 0, s.id);
     }
     for (Ship& s : ships) if (s.alive && (!forecast_ || s.id == pilot_)) weapons(s, in[s.id]);
@@ -715,8 +798,10 @@ void World::step(const Inputs& in) {
     move_comets();
     move_packs();
     collide_ships();
+    for (Comet& c : comets) hold(c); // collisions may have pushed them out again
     for (Ship& s : ships) {
         if (!s.alive) continue;
+        hold(s);
         burn(s);
         if (s.critical()) damage(s, Module::Core, kMeltdown * kDt, -1);
         for (const Body& b : bodies()) {

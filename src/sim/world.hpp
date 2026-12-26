@@ -14,6 +14,7 @@ struct WorldConfig {
     Centre centre = Centre::Empty; // Random is resolved when the world is created
     int comets = 2;                // 0 none .. 3 many, meteors included
     bool friendly_fire = false;
+    bool walls = false;            // things bounce off the edges instead of crossing to the other side
     uint64_t seed = 1;
 };
 
@@ -77,6 +78,12 @@ public:
 
     const WorldConfig& config() const { return cfg_; }
     double time() const { return time_; }
+    // Between walls the straight line counts, otherwise the shortest way across the edges. Contacts can
+    // use plain delta() either way: walls keep things inside, so nothing overlaps across an edge.
+    Vec2 to(Vec2 a, Vec2 b) const { return cfg_.walls ? b - a : delta(a, b); }
+    float distance(Vec2 a, Vec2 b) const { return len(to(a, b)); }
+    // Brings a position back into the arena: to the nearest place `margin` off the wall, or round the edge.
+    Vec2 inside(Vec2 p, float margin = 1) const;
     std::span<const Body> bodies() const { return {bodies_.data(), size_t(body_count_)}; }
     Vec2 gravity(Vec2 at) const;       // acts on everything but comets
     Vec2 comet_gravity(Vec2 at) const; // the same, or a stand-in when the centre is empty
@@ -125,6 +132,11 @@ private:
     void move_debris();
     void move_comets();
     void collide_ships();
+    void hold(Ship& s);   // these two keep things between the walls and bounce them off
+    void hold(Comet& c);
+    Vec2 bounced(Vec2 pos, Vec2& vel, float radius) const;
+    Vec2 mount(const Ship& s, Vec2 local) const { return inside(s.pos + Rot(s.angle).to_world(local)); } // where weapons come out
+    float wall_ahead(Vec2 from, Vec2 motion) const; // share of the motion until a wall, or 2
     void hurt_comet(Comet& c, float amount, Vec2 at);
     void break_comet(Comet& c, float overkill, bool drops = true);
     void swallow(Vec2 pos, Vec2 vel, float size, int ship = -1); // tells whether a star or a black hole did it
@@ -137,7 +149,7 @@ private:
     }
     void emit(EventType t, Vec2 pos, Vec2 vel = {}, float size = 0, int ship = -1, int detail = 0) {
         if (forecast_ && !(ship == pilot_ && own_doing(t))) return;
-        events.push_back({t, wrap(pos), vel, size, ship, detail, 0});
+        events.push_back({t, inside(pos), vel, size, ship, detail, 0});
     }
 
     WorldConfig cfg_;

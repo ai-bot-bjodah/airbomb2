@@ -1,9 +1,9 @@
 # airbomb2
 
 Top-view space combat for 1-8 ships: drifting flight, ships that break apart piece by piece,
-fragmenting comets, and an arena that wraps around at the edges. MIT licence.
+fragmenting comets, and an arena that wraps around at the edges or has bouncy walls. MIT licence.
 
-Play against bots, with a friend on one keyboard, or online with up to eight players, on the desktop
+Play against bots, with a friend on one computer, or online with up to eight players, on the desktop
 and in the browser. Remaining work is listed in [PLAN.md](PLAN.md).
 
 ## Play on the desktop
@@ -73,15 +73,43 @@ Each player needs about 35 kB/s down and 1 kB/s up.
 
 Alone, you can use both sets.
 
+On one computer, SIDES can put both players on the same team against the bots. Teammates have
+noses, fins and wing tips in different colours, also shown beside their names. The ring around
+player 1's ship is dashed, player 2's is a double line.
+
+Game controllers work too: the first one connected flies player 1, the second player 2, and the
+keyboard stays usable beside them. If one drops out, it gets its place back when it returns.
+
+| Controller | |
+|---|---|
+| Turn | left stick or direction pad |
+| Thrust, reverse | R2, L2, or direction pad up and down |
+| Cannon, missile | A, X |
+| Boost | R1 or L1 |
+| Flare, mine | B, Y |
+| Pause, or play again after a match | Start (Menu on a Stadia controller) |
+| Back to the menu, while paused or after a match | Select (Options on a Stadia controller) |
+
+Stick and triggers are analog: small movements give fine control, for aiming and careful flying.
+
+In the menus, the stick or direction pad chooses, A confirms and B goes back. Online, Select leaves
+the match; names, codes and chat need a keyboard.
+
 - **Cannon:** short range, fires in bursts.
 - **Missiles:** long range. Tap to fire straight ahead. Hold with an enemy inside the cone and the
   ring closes; when it is complete, a homing missile launches. Letting go early cancels, and
   a comet or meteor at least as big as a ship, or a star, between you breaks the lock.
 - **Mines:** a 1.2 s fuse and a huge blast, shown on screen. Drop one beside a slow or resting ship
   while passing at full speed: only a boost will save it. The blast hurts you too, so keep moving.
+- **Damage shows in how you fly:** without its left wing a ship cannot turn right, and the other way
+  round; losing only the outer wing slows turns to that side. With one engine the ship veers off under
+  thrust: steer against it, or throttle back.
 - **Wrecks:** with little of the ship left, the core melts down. You have up to about 20 seconds to
   reach a green pack before it explodes, or to take someone with you.
 - **Black holes** tear comets and meteors apart before swallowing them. Keep your distance.
+- **Bouncy walls:** set ARENA EDGES to have walls instead of edges that lead to the other side. Ships,
+  comets, mines and even bullets bounce off unharmed; missiles explode. Blasts and locks do not reach
+  through.
 - **Being chased:** a missile with a red ring around it is after you. Drop a flare, turn across its
   path or boost away; it is only a little faster than you.
 - **Packs:** destroyed comets and meteors sometimes drop one. Green mends your ship and grows back

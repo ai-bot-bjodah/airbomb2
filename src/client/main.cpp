@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "audio/soundstage.hpp"
 #include "online.hpp"
+#include "pads.hpp"
 #include "scene.hpp"
 #include "settings.hpp"
 #include <SDL.h>
@@ -39,7 +40,8 @@ struct App {
     std::vector<float> mix;
     std::unique_ptr<Match> match;
     Online online;
-    unsigned locals = 0; // bit per slot flown from this keyboard
+    Pads pads;
+    unsigned locals = 0; // bit per slot flown from this computer
     bool running = true, paused = false, demo = false;
     int row = 0;
     bool choosing_tracks = false; // the track list is open
@@ -55,13 +57,14 @@ struct App {
     Bot robot{Skill::Normal, 7};
     std::array<Input, 2> taps{}; // presses since the last tick, so quick taps are never lost
 
-    enum Row { Pilots, Bots, SkillRow, Sides, CentreRow, Comets, Rules, Light, Music, Effects, Tracks, OnlineRow, Start };
+    enum Row { Pilots, Bots, SkillRow, Sides, CentreRow, Edges, Comets, Rules, Light, Music, Effects, Tracks, OnlineRow, Start };
     std::vector<Option> menu = {
-        {"pilots", "PILOTS", {"1", "2 ON ONE KEYBOARD"}, 0},
+        {"pilots", "PILOTS", {"1", "2 ON THIS COMPUTER"}, 0},
         {"bots", "BOTS", {"0", "1", "2", "3", "4", "5", "6", "7"}, 1},
         {"skill", "BOT SKILL", {"EASY", "NORMAL", "HARD"}, 1},
-        {"sides", "SIDES", {"FREE FOR ALL", "TWO TEAMS"}, 0},
+        {"sides", "SIDES", {"FREE FOR ALL", "TWO TEAMS", "TWO TEAMS, PLAYERS TOGETHER"}, 0},
         {"centre", "ARENA CENTRE", {"EMPTY", "STAR", "DOUBLE STAR", "BLACK HOLE", "RANDOM"}, 4},
+        {"edges", "ARENA EDGES", {"WRAP AROUND", "BOUNCY WALLS"}, 0},
         {"comets", "COMETS AND METEORS", {"NONE", "FEW", "SOME", "MANY"}, 2},
         {"rules", "RULES", {"FIRST TO 3 ROUNDS", "4 MINUTES, RESPAWN"}, 0},
         {"light", "LIGHT QUALITY", {"AUTOMATIC", "LOW", "MEDIUM", "HIGH"}, 0},
@@ -76,18 +79,26 @@ struct App {
         MatchConfig cfg;
         cfg.world.seed = seed;
         cfg.world.centre = Centre(menu[CentreRow].at);
+        cfg.world.walls = menu[Edges].at == 1;
         cfg.world.comets = menu[Comets].at;
-        cfg.teams = menu[Sides].at == 1;
+        cfg.teams = menu[Sides].at > 0;
         cfg.rule = Rule(menu[Rules].at);
         match = std::make_unique<Match>(cfg);
         locals = 0;
+        const bool together = menu[Sides].at == 2 && menu[Bots].at > 0 && !demo; // without bots there is nobody else to fight
         int seat = 0;
+        std::array<int, 2> side{};
+        auto team = [&](bool bot) { // the bots even out the sides
+            const int t = !together ? seat % 2 : bot ? int(side[1] <= side[0]) : 0;
+            ++side[size_t(t)];
+            return t;
+        };
         for (int i = 0; i <= menu[Pilots].at && !demo; ++i, ++seat)
-            locals |= 1u << match->add(menu[Pilots].at ? (i ? "PLAYER 2" : "PLAYER 1") : "YOU", false, Skill::Normal, seat % 2);
+            locals |= 1u << match->add(menu[Pilots].at ? (i ? "PLAYER 2" : "PLAYER 1") : "YOU", false, Skill::Normal, team(false));
         for (int i = 0; i < menu[Bots].at + demo; ++i, ++seat) {
             char name[16];
             std::snprintf(name, sizeof name, "BOT %d", i + 1);
-            match->add(name, true, Skill(menu[SkillRow].at), seat % 2);
+            match->add(name, true, Skill(menu[SkillRow].at), team(true));
         }
         match->start();
         last_round = match->round();
@@ -184,7 +195,7 @@ struct App {
         return {(float(x) - (float(w) - render::kViewW * scale) / 2) / scale, (float(y) - (float(h) - render::kViewH * scale) / 2) / scale};
     }
 
-    static float row_y(int i) { return 222.0f + 40.5f * float(i); }
+    static float row_y(int i) { return 220.0f + 38.5f * float(i); }
 
     void key(SDL_Scancode k) {
         if (!match && choosing_tracks) { track_key(k); return; }
@@ -206,7 +217,34 @@ struct App {
         if (match->phase() == Phase::Done && k == SDL_SCANCODE_RETURN) start(SDL_GetPerformanceCounter());
     }
 
+    // The menus know only keys, so controllers press those. In a match, most buttons belong to the ship.
+    void pad_button(SDL_GameControllerButton b) {
+        SDL_Scancode k = SDL_SCANCODE_UNKNOWN;
+        const bool start_button = b == SDL_CONTROLLER_BUTTON_START, back = b == SDL_CONTROLLER_BUTTON_BACK;
+        if (online.playing() && !online.typing()) {
+            if (back) k = SDL_SCANCODE_ESCAPE; // asks first
+        } else if (match && !online.open) {
+            if (start_button) k = match->phase() == Phase::Done ? SDL_SCANCODE_RETURN : SDL_SCANCODE_P;
+            if (back && (paused || match->phase() == Phase::Done)) k = SDL_SCANCODE_ESCAPE; // too easily hit in a fight
+        } else {
+            if (b == SDL_CONTROLLER_BUTTON_DPAD_UP) k = SDL_SCANCODE_UP;
+            if (b == SDL_CONTROLLER_BUTTON_DPAD_DOWN) k = SDL_SCANCODE_DOWN;
+            if (b == SDL_CONTROLLER_BUTTON_DPAD_LEFT) k = SDL_SCANCODE_LEFT;
+            if (b == SDL_CONTROLLER_BUTTON_DPAD_RIGHT) k = SDL_SCANCODE_RIGHT;
+            if (b == SDL_CONTROLLER_BUTTON_A || start_button) k = SDL_SCANCODE_RETURN;
+            if ((b == SDL_CONTROLLER_BUTTON_B || back) && (online.open || choosing_tracks)) k = SDL_SCANCODE_ESCAPE; // but never quit the game
+        }
+        if (k == SDL_SCANCODE_UNKNOWN) return;
+        if (online.open) online.key(k, KMOD_NONE);
+        else key(k);
+    }
+
     void handle(const SDL_Event& e) {
+        if (const auto press = pads.handle(e)) {
+            const bool flying = (match && !paused) || (online.playing() && !online.typing());
+            pad_button(press->button);
+            if (flying) merge(taps[size_t(press->player)], Pads::tap(press->button));
+        }
         if (e.type == SDL_QUIT) running = false;
         if (e.type == SDL_KEYDOWN && !e.key.repeat) {
             const bool playing = match != nullptr || online.playing();
@@ -231,7 +269,7 @@ struct App {
             const float y = e.type == SDL_MOUSEMOTION ? to_view(e.motion.x, e.motion.y).y : to_view(e.button.x, e.button.y).y;
             const bool pressed = e.type == SDL_MOUSEBUTTONDOWN;
             for (int i = 0; i < (choosing_tracks ? track_count() + 1 : int(menu.size())); ++i) {
-                if (y < row_y(i) - 13 || y > row_y(i) + 31) continue;
+                if (y < row_y(i) - 12 || y > row_y(i) + 26) continue;
                 if (choosing_tracks) {
                     if (i != track_row) preview(i);
                     if (pressed) { if (i < track_count()) { click(); toggle_track(i); } else close_tracks(); }
@@ -246,6 +284,14 @@ struct App {
 
     static void merge(Input& a, const Input& b) {
         a.fire |= b.fire; a.missile |= b.missile; a.mine |= b.mine; a.flare |= b.flare; a.boost |= b.boost;
+    }
+
+    // Two devices flying the same ship.
+    static void combine(Input& a, const Input& b) {
+        merge(a, b);
+        a.turn = std::clamp(a.turn + b.turn, -1.0f, 1.0f);
+        a.thrust = std::min(a.thrust + b.thrust, 1.0f);
+        a.reverse = std::min(a.reverse + b.reverse, 1.0f);
     }
 
     static Input read(const Uint8* k, int player) {
@@ -276,18 +322,13 @@ struct App {
         const Uint8* k = SDL_GetKeyboardState(nullptr);
         Inputs in{};
         Input a = read(k, 0), b = read(k, 1);
+        combine(a, pads.read(0));
+        combine(b, pads.read(1));
         merge(a, taps[0]);
         merge(b, taps[1]);
         taps = {};
-        if (locals == 1 || online.open) { // flying alone: both halves of the keyboard work
-            merge(a, b);
-            a.turn += b.turn;
-            a.thrust += b.thrust;
-            a.reverse |= b.reverse;
-        }
+        if (locals == 1 || online.open) combine(a, b); // flying alone: both halves of the keyboard and both controllers work
         if (online.open) {
-            a.turn = std::clamp(a.turn, -1.0f, 1.0f);
-            a.thrust = std::min(a.thrust, 1.0f);
             if (autopilot && online.playing() && online.remote.pilot() >= 0) a = robot.think(online.remote.match().world(), online.remote.pilot());
             online.tick(a);
             if (!online.playing()) return;
@@ -360,8 +401,8 @@ struct App {
 
     void draw_row(int i, bool on, std::string_view label, std::string_view value, Colour c) {
         if (on) {
-            view.box(400, row_y(i) - 13, 800, 41, {0.10f, 0.16f, 0.28f, 0.85f}, 8);
-            view.box(400, row_y(i) - 13, 4, 41, {1, 0.75f, 0.3f, 1}, 2);
+            view.box(400, row_y(i) - 12, 800, 38.5f, {0.10f, 0.16f, 0.28f, 0.85f}, 8);
+            view.box(400, row_y(i) - 12, 4, 38.5f, {1, 0.75f, 0.3f, 1}, 2);
         }
         view.text(430, row_y(i), label, 16, c);
         view.text(1170, row_y(i), value, 16, c, render::Align::Right);
@@ -396,6 +437,7 @@ struct App {
         const char* help[] = {"PLAYER 1:  W A D FLY   S REVERSE   G CANNON   H MISSILE (HOLD TO LOCK)   J BOOST   K MINE   SPACE FLARE",
                               "PLAYER 2:  ARROWS FLY   M CANNON   N MISSILE (HOLD)   ENTER BOOST   . FLARE   , MINE",
                               "ENTER START    P PAUSE    ESC MENU    F11 FULL SCREEN"};
+        if (pads.any()) view.text(kMid, 847, "CONTROLLER:  LEFT STICK TURN   R2 THRUST   L2 REVERSE   A CANNON   X MISSILE (HOLD)   R1 BOOST   Y MINE   B FLARE   START PAUSE", 10.5f, hint, render::Align::Centre);
         for (int i = 0; i < 3; ++i) view.text(kMid, 772 + 25 * float(i), help[i], 10.5f, hint, render::Align::Centre);
     }
     // Automatic light quality: step down when frames come late for a while, step up when everything
@@ -447,7 +489,7 @@ struct App {
             draw_backdrop();
             online.draw(view);
         } else if (match) {
-            scene.done_hint = "ENTER: PLAY AGAIN     ESC: MENU";
+            scene.done_hint = pads.any() ? "ENTER OR START: PLAY AGAIN     ESC OR SELECT: MENU" : "ENTER: PLAY AGAIN     ESC: MENU";
             scene.draw(view, *match, match->phase() == Phase::Intro || paused ? 0 : ahead, locals);
             if (paused && !gallery) view.text(kMid, 480, "PAUSED", 46, {1, 1, 1, 1}, render::Align::Centre);
         } else {
@@ -537,6 +579,7 @@ int main(int argc, char** argv) {
         else if (is("--seconds")) seconds = float(std::atof(argv[++i]));
         else if (is("--seed")) seed = std::strtoull(argv[++i], nullptr, 10);
         else if (is("--centre")) app.gallery_centre = app.menu[App::CentreRow].at = std::clamp(std::atoi(argv[++i]), 0, 4);
+        else if (!std::strcmp(argv[i], "--walls")) app.menu[App::Edges].at = 1;
         else if (is("--bots")) app.menu[App::Bots].at = std::clamp(std::atoi(argv[++i]), 0, 7);
         else if (is("--skill")) app.menu[App::SkillRow].at = std::clamp(std::atoi(argv[++i]), 0, 2);
         else if (is("--bench")) bench = std::atoi(argv[++i]);
@@ -549,7 +592,7 @@ int main(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--gallery")) gallery = true;
         else if (!std::strcmp(argv[i], "--menu")) menu_only = true;
         else {
-            std::printf("usage: airbomb2 [--demo | --gallery] [--centre 0-4] [--bots 0-7] [--skill 0-2] [--seed N] [--size WxH] [--light 1-3]\n"
+            std::printf("usage: airbomb2 [--demo | --gallery] [--centre 0-4] [--walls] [--bots 0-7] [--skill 0-2] [--seed N] [--size WxH] [--light 1-3]\n"
                         "       airbomb2 --join SERVER-OR-INVITE-LINK [--name NICKNAME]\n"
                         "                [--screenshot FILE.bmp [--seconds S]] [--bench FRAMES]\n");
             return 1;
@@ -576,6 +619,7 @@ int main(int argc, char** argv) {
     std::string error;
     if (!app.view.start(error)) return fail("Graphics could not start: " + error);
     if (!hidden && SDL_GL_SetSwapInterval(-1) < 0) SDL_GL_SetSwapInterval(1);
+    if (!hidden) app.pads.start();
     if (!hidden && !gallery) {
         if (!app.demo) app.recall();
         app.open_speaker();

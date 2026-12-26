@@ -25,7 +25,7 @@ public:
     bool start(std::string& error); // needs a current context
     void sky(uint32_t seed, Colour a, Colour b); // new background
 
-    void begin(float time);
+    void begin(float time, bool walls = false); // walls: nothing repeats across the edges, not even light
     // state: scorched 0..1, embers 0..1, glow strength, seed for the wear pattern
     struct Wear { float burnt = 0, ember = 0, glow = 1, seed = 0; };
     void sprite(int which, sim::Vec2 pos, float angle, Colour paint, Wear wear, sim::Vec2 scale = {1, 1}, float roll = 0); // roll: leaning towards +y, in radians
@@ -69,7 +69,8 @@ private:
     std::vector<float> sprites_, rocks_, bodies_, covers_, smoke_, glow_, under_, over_, lamps_, shade_;
     sim::Vec2 hole_;
     float hole_radius_ = 0, time_ = 0;
-    bool over_hud_ = false;
+    bool over_hud_ = false, walls_ = false;
+    void set_edges();
     int arena_w_ = 0;
 };
 

@@ -125,7 +125,7 @@ static void lobby() {
 }
 
 // Plays a match over lines of different quality and measures what the players see.
-static void play(const char* what, int delay, int jitter, bool stalls, double most_off) {
+static void play(const char* what, int delay, int jitter, bool stalls, double most_off, bool walls = false) {
     Net n;
     auto &a = n.add("A", delay, jitter), &b = n.add("B", delay, jitter);
     n.run(60);
@@ -135,6 +135,7 @@ static void play(const char* what, int delay, int jitter, bool stalls, double mo
     cfg.bots = 6;
     cfg.rule = Rule::Timed;
     cfg.centre = Centre::Star;
+    cfg.walls = walls;
     cfg.comets = 3;
     a.remote.configure(cfg);
     b.remote.join(a.remote.room.code, "");
@@ -159,6 +160,7 @@ static void play(const char* what, int delay, int jitter, bool stalls, double mo
         }
         if (stalls && n.now % 400 < 1) a.down.last = b.up.last = n.now + 18; // 0.3 s without a sound
     });
+    CHECK(a.remote.match().world().config().walls == walls && b.remote.match().world().config().walls == walls);
     const auto &q = a.remote.quality, &p = b.remote.quality;
     const double off = (q.corrected + p.corrected) / double(q.snapshots + p.snapshots);
     std::printf("  %-28s own ship corrected by %.2f units on average, %.0f at worst; %.1f kB/s down, %.1f up; own shots seen %d; round trip %.0f ms\n", what, off,
@@ -175,6 +177,7 @@ static void good_and_bad_lines() {
     play("100 ms, 20 ms jitter", 3, 1, false, 1.5);
     play("100 ms, jitter and stalls", 3, 1, true, 2.5);
     play("250 ms, 50 ms jitter", 7, 3, false, 4);
+    play("100 ms, between walls", 3, 1, false, 1.5, true);
 }
 
 static void coming_back() {

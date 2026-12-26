@@ -128,8 +128,9 @@ void Match::step(const Inputs& humans) {
             if (!seats_[i].used || world_.ships[i].alive || (respawn_[i] -= kDt) > 0) continue;
             for (int attempt = 0; attempt < 30; ++attempt) {
                 Vec2 p{rng_.range(-kArenaW / 2, kArenaW / 2), rng_.range(-kArenaH / 2, kArenaH / 2)};
+                if (cfg_.world.walls) p = world_.inside(p, 60);
                 bool clear = world_.clearance(p) > 230;
-                for (const Comet& c : world_.comets) clear &= dist(c.pos, p) > c.radius + 90;
+                for (const Comet& c : world_.comets) clear &= world_.distance(c.pos, p) > c.radius + 90;
                 if (!clear && attempt < 29) continue;
                 if (world_.clearance(p) > 120) world_.spawn_ship(i, seats_[i].team, p, rng_.range(-kPi, kPi));
                 break;

@@ -25,7 +25,11 @@ constexpr float kTurnRate = 3.1f;       // full steering
 constexpr float kTurnResponse = 9;     // per second
 constexpr float kTurnAccel = 24;
 constexpr float kSteerBase = 0.34f;     // left when both steering thrusters are gone
+// A ship leans on the wing opposite to the turn's inside: without its left wing it cannot turn right.
+constexpr float kSteerNoTip = 0.55f;    // share left towards that side when only the outer wing is gone
+constexpr float kSteerNoWings = 0.4f;   // and towards both when neither wing is left: jets alone
 constexpr float kPullResidual = 0.46f;  // share of lopsided thrust the trim cannot cancel
+constexpr float kPullOneEngine = 1.05f; // the same with one engine gone: takes about a quarter of the steering to hold a line
 
 // Cannon
 constexpr float kBulletSpeed = 520, kBulletLife = 0.5f, kBulletDamage = 1.0f;
@@ -97,6 +101,9 @@ constexpr float kHoleMu = 1.9e6f, kHoleRadius = 31;
 // acceleration passes kTide, cracks open fast; big rocks give way further out than small ones.
 constexpr float kTide = 95, kTideDamage = 3.5f; // share of toughness lost per second at the threshold
 constexpr float kHeatZone = 2.0f, kHeatDamage = 1.3f; // multiple of radius; per second and module
+
+// Edges, when they are walls: share of the speed kept by whatever bounces off
+constexpr float kWallBounce = 0.8f;
 
 // Match
 constexpr float kIntroTime = 1.5f, kRoundOverTime = 3.0f, kRoundLimit = 150, kRespawnTime = 3;

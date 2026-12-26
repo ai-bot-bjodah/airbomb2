@@ -42,7 +42,7 @@ struct Rot {
     Vec2 to_local(Vec2 v) const { return {c * v.x + s * v.y, c * v.y - s * v.x}; }
 };
 
-// The arena is a torus centred on the origin. 2:1 keeps both sides of the light grid powers of two.
+// The arena is a torus centred on the origin, or walled in: see World::to() and World::inside(). 2:1 keeps both sides of the light grid powers of two.
 constexpr float kArenaW = 1600, kArenaH = 800;
 
 inline float wrap1(float v, float size) {

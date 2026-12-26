@@ -101,8 +101,12 @@ void Ship::refresh() {
     for (Module m : {Module::EngineL, Module::EngineR})
         if (has(m)) { force += per_engine; torque -= per_engine * (specs[int(m)].centre.y - com.y); }
     thrust_accel = force / mass;
-    pull = torque / inertia * tune::kPullResidual;
+    pull = torque / inertia * (has(Module::EngineL) == has(Module::EngineR) ? tune::kPullResidual : tune::kPullOneEngine);
     steer = tune::kSteerBase + (1 - tune::kSteerBase) * 0.5f * (float(has(Module::SteerFore)) + float(has(Module::SteerAft)));
+    auto with_wing = [&](Module inner, Module outer) { return !has(inner) ? 0.0f : has(outer) ? 1.0f : tune::kSteerNoTip; };
+    right = with_wing(Module::InnerL, Module::OuterL);
+    left = with_wing(Module::InnerR, Module::OuterR);
+    if (left + right <= 0) left = right = tune::kSteerNoWings;
     if (!has(Module::PylonL)) rack[0] = 0;
     if (!has(Module::PylonR)) rack[1] = 0;
 }
@@ -136,7 +140,7 @@ void Ship::restock() {
 
 void Ship::fly(const Input& in, Vec2 external) {
     const float dt = tune::kDt;
-    const float turn = std::clamp(in.turn, -1.0f, 1.0f);
+    const float turn = std::clamp(in.turn, -1.0f, 1.0f) * (in.turn > 0 ? left : right);
     const float throttle = std::clamp(in.thrust, 0.0f, 1.0f);
 
     boost_wait = std::max(0.0f, boost_wait - dt);
@@ -159,9 +163,9 @@ void Ship::fly(const Input& in, Vec2 external) {
     accel += forward() * (thrust_accel * throttle);
     if (boosting) accel += forward() * (tune::kBoostAccel * engines);
     reversing = 0;
-    if (in.reverse && !boosting) {
+    if (in.reverse > 0 && !boosting) {
         const float backwards = -dot(vel, forward());
-        reversing = (has(Module::SteerFore) ? 1.0f : tune::kReverseWorn) * std::clamp((tune::kReverseCap - backwards) / 30, 0.0f, 1.0f);
+        reversing = std::min(in.reverse, 1.0f) * (has(Module::SteerFore) ? 1.0f : tune::kReverseWorn) * std::clamp((tune::kReverseCap - backwards) / 30, 0.0f, 1.0f);
         accel -= forward() * (tune::kReverseAccel * reversing);
     }
     turning += (turn - turning) * std::min(1.0f, 14 * dt);
