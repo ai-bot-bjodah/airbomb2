@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: MIT
+// Every gameplay number lives here. Units: arena units, seconds, radians.
+#pragma once
+
+namespace sim::tune {
+
+constexpr float kDt = 1.0f / 60.0f;
+
+constexpr float kShipScale = 0.85f; // of the hull shapes in ship.cpp, which are 40 units long
+constexpr float kShipLength = 40 * kShipScale;
+
+// Flight
+constexpr float kThrustAccel = 260;     // intact ship
+constexpr float kReverseAccel = 115;     // straight back, whichever way the ship is moving
+constexpr float kReverseCap = 120;       // they fade out towards this speed backwards
+constexpr float kReverseWorn = 0.4f;     // share left without the fore thrusters
+constexpr float kLinearDamping = 0.12f; // per second
+constexpr float kSpeedCap = 200;        // drag rises smoothly above this
+constexpr float kOverspeedDrag = 5;     // per second, on the excess only
+constexpr float kBoostAccel = 430;
+constexpr float kBoostCap = 350;
+constexpr float kBoostTime = 0.7f;
+constexpr float kBoostCooldown = 3.0f;
+constexpr float kTurnRate = 3.1f;       // full steering
+constexpr float kTurnResponse = 9;     // per second
+constexpr float kTurnAccel = 24;
+constexpr float kSteerBase = 0.34f;     // left when both steering thrusters are gone
+constexpr float kPullResidual = 0.46f;  // share of lopsided thrust the trim cannot cancel
+
+// Cannon
+constexpr float kBulletSpeed = 520, kBulletLife = 0.5f, kBulletDamage = 1.0f;
+constexpr int kBurstShots = 4;         // one trigger pull; holding it repeats after the pause
+constexpr float kBurstPause = 0.34f;
+constexpr float kCannonInterval = 0.055f, kCannonSpread = 0.022f, kBrokenNoseSpread = 0.16f;
+constexpr float kHeatPerShot = 0.075f, kHeatCooling = 0.38f, kHeatRestart = 0.35f;
+
+// Missiles: the long-range weapon, only a little faster than a ship at full thrust.
+// Holding the button with an enemy in the cone builds a lock and launches a homing missile when it
+// completes. Letting go within kMissileTap fires straight ahead; letting go later cancels.
+constexpr float kMissileTap = 0.25f;
+constexpr int kMissilesPerPylon = 2;
+constexpr float kMissileReload = 12;     // per surviving pylon
+constexpr float kMissileInterval = 0.45f;
+constexpr float kMissileKick = 60, kMissileAccel = 420, kMissileSpeed = 280;
+constexpr float kMissileTurn = 2.4f, kMissileNav = 4, kMissileLife = 6.0f, kMissileArm = 0.12f;
+constexpr float kMissileDamage = 6, kMissileBlast = 34, kMissileBlastDamage = 5;
+constexpr float kLockCone = 0.436f;     // 25 degrees to either side
+constexpr float kLockRange = 780, kLockTime = 0.9f, kLockDecay = 0.8f, kBrokenNoseLock = 2.2f;
+
+// Mines and flares
+constexpr int kMaxMines = 2, kMaxFlares = 3;
+constexpr float kMineReload = 16, kFlareReload = 12, kMineInterval = 0.5f, kFlareInterval = 0.5f;
+// A mine is a time bomb: nothing but the fuse sets it off. Dropped at full speed right beside a
+// ship at rest, it leaves the bomber just enough time to get clear, while the victim gets out only
+// by boosting. tests/sim_tests.cpp holds fuse, blast and flight numbers to that.
+constexpr float kMineFuse = 1.2f, kMineBlast = 230, kMineDamage = 30, kMineCarry = 0.12f; // carry: share of ship speed kept
+constexpr float kFlareLife = 2.4f, kFlareRange = 260, kFlareChance = 0.7f;
+
+// Damage
+constexpr float kSmokeBelow = 0.5f, kBurnBelow = 0.25f;
+constexpr float kIgniteChance = 0.35f, kBurnDamage = 0.32f, kBurnSpread = 0.05f, kBurnOut = 0.14f;
+constexpr float kCookOff = 0.12f;       // per second, burning pylon with missiles left
+constexpr float kRamFree = 45, kRamDamage = 0.028f, kContactCooldown = 0.2f;
+constexpr float kDebrisLife = 10;
+// With less than this share of its health left, a ship is a wreck: its core melts down within about
+// 20 seconds and takes the rest with it, unless a repair pack brings it back above the line.
+constexpr float kCriticalHull = 0.24f, kMeltdown = 0.55f; // core health lost per second
+constexpr float kMeltdownBlast = 85, kMeltdownDamage = 8;
+
+// Comets
+constexpr float kCometRadius = 38;      // whole; pieces keep whatever size the seams give them
+constexpr float kCometHpPerArea = 0.0085f;
+constexpr float kCometFadeIn = 2.0f, kCometGap = 1.2f;
+constexpr float kRockDust = 12;         // rocks smaller than this crumble instead of breaking
+constexpr float kRockSpread = 1.5f;     // how fast pieces drift apart, per second, relative to their distance
+constexpr float kFamilyPeace = 1.2f;    // pieces of one rock do not collide for this long
+
+constexpr float kBulletMass = 0.4f, kMissileMass = 3; // hits push rocks, and turn them when off-centre
+constexpr float kRockMaxSpin = 5;
+
+// Meteors: rock instead of ice. Tougher, heavier, no tail; they cross the arena rather than circle it.
+constexpr float kMeteorRadius = 27, kMeteorToughness = 1.6f, kMeteorDensity = 1.8f; // factors relative to comets
+constexpr float kMeteorSpeedMin = 70, kMeteorSpeedMax = 150;
+
+// Packs dropped by destroyed comets and meteors: chance by size (small, medium, large)
+constexpr float kDropChance[3] = {0.22f, 0.20f, 0.16f};
+constexpr float kPackLife = 14, kPackReach = 12, kPackRepair = 0.5f; // share of full health
+
+// Arena centre. Gravity is mu / r^2, faded to zero at kGravityReach so it stays continuous
+// across the wrapped edges.
+constexpr float kGravityReach = 400;
+constexpr float kCometMu = 1.5e6f;      // what comets orbit when the centre is empty
+constexpr float kStarMu = 0.9e6f, kStarRadius = 44;
+constexpr float kTwinMu = 0.52e6f, kTwinRadius = 27, kTwinOrbit = 95, kTwinRate = 0.42f;
+constexpr float kHoleMu = 1.9e6f, kHoleRadius = 31;
+// A black hole pulls harder on the near side of a rock than on the far side. Once that difference in
+// acceleration passes kTide, cracks open fast; big rocks give way further out than small ones.
+constexpr float kTide = 95, kTideDamage = 3.5f; // share of toughness lost per second at the threshold
+constexpr float kHeatZone = 2.0f, kHeatDamage = 1.3f; // multiple of radius; per second and module
+
+// Match
+constexpr float kIntroTime = 1.5f, kRoundOverTime = 3.0f, kRoundLimit = 150, kRespawnTime = 3;
+
+} // namespace sim::tune

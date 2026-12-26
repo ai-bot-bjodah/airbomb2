@@ -1,0 +1,5 @@
+# Put the game on the internet with HTTPS: replace the name, then run "caddy run" in this folder.
+# Caddy fetches and renews the certificate by itself and passes WebSockets on without more settings.
+airbomb2.example.org {
+	reverse_proxy 127.0.0.1:8080
+}
