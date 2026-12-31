@@ -619,6 +619,237 @@ static void packs() {
     CHECK(drops[0] > 20 && drops[1] > 20 && drops[0] + drops[1] < 140);
 }
 
+static void guns_and_shields() {
+    World w = arena();
+    w.spawn_ship(0, 0, {0, 0}, 0);
+    Ship& s = w.ships[0];
+    for (int i = 0; i < 5; ++i) s.restock();
+    CHECK(s.guns == tune::kMaxGuns);
+    Inputs in{};
+    in[0].fire = true;
+    w.step(in);
+    CHECK(int(w.bullets.size()) == tune::kMaxGuns);
+    w.spawn_ship(0, 0, {0, 0}, 0);
+    CHECK(s.guns == 1 && s.shield == 0);
+
+    w.damage(s, Module::Core, 9, -1);
+    s.repair();
+    CHECK(s.shield == 0); // mends first
+    s.repair();
+    s.repair();
+    CHECK(near(s.shield, 0.5f * Ship::full_shield() / tune::kShield, 0.01f));
+    const float hull = s.hull(), shield = s.shield;
+    w.damage(s, Module::Nose, 5, -1);
+    CHECK(s.hull() == hull && near(s.shield, shield - 5, 1e-3f));
+    w.damage(s, Module::Nose, s.shield + 2, -1); // what is too much for it goes through
+    CHECK(s.shield == 0 && near(s.health(Module::Nose), 1 - 2 / module_specs()[int(Module::Nose)].hp, 1e-3f));
+}
+
+static void locks_on_what_lies_ahead() {
+    // Straight ahead at a distance that is shorter the other way round, over the edge behind.
+    auto shoot = [](Vec2 from, float aim, Vec2 at, bool wall) {
+        World w = wall ? walled() : arena();
+        w.spawn_ship(0, 0, from, aim);
+        w.spawn_ship(1, 1, at, 0);
+        Inputs in{};
+        in[0].missile = true;
+        for (int i = 0; i < 60; ++i) w.step(in);
+        const bool locked = w.missiles.size() == 1 && w.missiles[0].target == 1;
+        for (int i = 0; i < 400; ++i) w.step({});
+        return std::pair(locked, w.stats[0].missile_hits);
+    };
+    for (bool wall : {false, true}) {
+        CHECK(shoot({200, -300}, kPi / 2, {200, 250}, wall) == std::pair(true, 1));
+        CHECK(shoot({-500, 300}, 0, {550, 300}, wall) == std::pair(true, 1));
+    }
+    CHECK(!shoot({-560, 300}, 0, {560, 300}, true).first); // out of range
+}
+
+static void rocks_break_each_other() {
+    auto meet = [](float speed, float ra, float rb) {
+        World w = arena();
+        w.comets.push_back(comet({450, 0}, {speed / 2, 0}, ra));
+        w.comets.push_back(comet({560, 0}, {-speed / 2, 0}, rb, 9));
+        w.comets[1].family = 1;
+        const float before = w.comets[0].hp + w.comets[1].hp;
+        for (int i = 0; i < 90; ++i) w.step({});
+        float after = 0;
+        for (auto& c : w.comets) after += c.hp;
+        CHECK(w.packs.empty());
+        return std::tuple(w.comets.size(), after / before, w.comets.empty() ? 0.0f : w.comets[0].damage());
+    };
+    CHECK(near(std::get<1>(meet(50, 30, 30)), 1, 1e-4f));
+    const auto crack = meet(110, 34, 34);
+    CHECK(std::get<0>(crack) == 2 && std::get<1>(crack) < 0.9f);
+    CHECK(std::get<0>(meet(320, 34, 34)) >= 4);
+    CHECK(std::get<0>(meet(220, 38, 14)) >= 2 && std::get<2>(meet(220, 38, 14)) < 0.5f); // the big one survives
+}
+
+static void new_rocks_can_be_avoided() {
+    int rocks = 0, meteors = 0, fast = 0, missing = 0, hits = 0, late = 0;
+    for (uint64_t seed = 1; seed <= 240; ++seed) {
+        WorldConfig cfg;
+        cfg.centre = Centre(seed % 4);
+        cfg.comets = 3;
+        cfg.walls = seed & 4;
+        cfg.seed = seed;
+        World w(cfg);
+        Rng rng(seed);
+        for (int i = 0; i < 8; ++i) {
+            const float a = kTau * float(i) / 8;
+            w.spawn_ship(i, i, {560 * std::cos(a), 300 * std::sin(a)}, a);
+        }
+        w.seed_comets();
+        missing += 11 - int(w.comets.size());
+        for (auto& c : w.comets) {
+            ++rocks;
+            if (c.rock != Rock::Meteor) continue;
+            ++meteors;
+            CHECK(len(c.vel) >= tune::kMeteorSpeedMin - 1 && len(c.vel) <= tune::kMeteorFastMax + 1);
+            fast += len(c.vel) > tune::kMeteorSpeedMax + 1;
+        }
+        // Everybody coasts. Nothing may touch a ship within the promised time.
+        for (float t = 0; t < tune::kRockWarning; t += tune::kDt) {
+            w.step({});
+            for (auto& e : w.events) hits += e.type == EventType::Ram;
+        }
+        // Later arrivals: clear the arena, let them come, watch each until its time is over.
+        w.comets.clear();
+        for (auto& s : w.ships) if (s.alive) { s = Ship{}; }
+        for (int i = 0; i < 4; ++i) w.spawn_ship(i, i, {-600 + 400 * float(i), 330}, 0), w.ships[size_t(i)].vel = polar(rng.range(-kPi, kPi), 120);
+        for (int i = 0; i < 300; ++i) {
+            w.step({});
+            for (auto& c : w.comets)
+                if (c.family == c.id && c.solid() && c.age < tune::kCometFadeIn + tune::kRockWarning)
+                    for (auto& s : w.ships) late += s.alive && s.touch(c.pos, c.turned().points(), c.reach + 2).has_value();
+        }
+    }
+    std::printf("  %d rocks at the start (%d found no safe place), %d of %d meteors fast; ships hit at once: %d, by later ones: %d\n", rocks, missing, fast, meteors, hits, late);
+    CHECK(hits <= 1 && late <= 2 && missing < rocks / 20);
+    CHECK(fast > meteors / 20 && fast < meteors / 5);
+}
+
+static World carrying(Special what, Vec2 enemy, int mate = 1) {
+    World w = arena();
+    w.spawn_ship(0, 0, {0, 0}, 0);
+    w.spawn_ship(1, mate, enemy, kPi / 2);
+    w.ships[0].special = what;
+    Inputs in{};
+    in[0].special = true;
+    w.step(in);
+    return w;
+}
+
+static void one_special_at_a_time() {
+    World w = arena();
+    w.spawn_ship(0, 0, {0, 0}, 0);
+    w.packs.push_back({1, PackKind::Lance, {10, 0}, {}, 9});
+    w.step({});
+    CHECK(w.ships[0].special == Special::Lance);
+    Inputs in{};
+    in[0].special = true;
+    w.step(in);
+    CHECK(w.ships[0].charge > 0);
+    w.packs.push_back({2, PackKind::Emp, {10, 0}, {}, 9}); // replaces the first, even while that is charging
+    w.step(in);
+    CHECK(w.ships[0].special == Special::Emp && w.ships[0].charge == 0);
+    for (int i = 0; i < 90; ++i) w.step(in); // the button is still down: that was the last one's press
+    CHECK(w.ships[0].special == Special::Emp);
+    w.step({});
+    w.step(in);
+    CHECK(w.ships[0].special == Special::None);
+
+    int found[4] = {}, rocks = 0;
+    for (uint64_t seed = 1; seed <= 8000; ++seed, ++rocks) {
+        World v = arena(Centre::Empty, seed);
+        v.comets.push_back(comet({0, 0}, {}, 10));
+        v.blast({0, 0}, 60, 50, -1);
+        v.step({});
+        for (auto& p : v.packs) if (special_in(p.kind) != Special::None) ++found[int(special_in(p.kind)) - 1];
+    }
+    std::printf("  %d %d %d %d special packs from %d rocks\n", found[0], found[1], found[2], found[3], rocks);
+    for (int n : found) CHECK(n > 15 && n < 70);
+}
+
+static void singularities() {
+    for (int mate : {1, 0}) { // team mates are only tugged at
+        World w = carrying(Special::Singularity, {390, 60}, mate);
+        CHECK(w.seeds.size() == 1 && w.ships[0].special == Special::None);
+        w.packs.push_back({5, PackKind::Repair, {250, -90}, {}, 30});
+        float nearest = 1e9f;
+        bool opened = false;
+        for (int i = 0; i < 330; ++i) {
+            w.step({});
+            for (auto& b : w.bodies()) { opened = true; if (w.ships[1].alive) nearest = std::min(nearest, dist(b.pos, w.ships[1].pos)); }
+        }
+        CHECK(opened && nearest < 60);
+        CHECK(w.ships[1].alive == (mate == 0));
+        CHECK(w.stats[0].kills == (mate == 1));
+        CHECK(w.ships[0].alive);                        // far enough away
+        CHECK(w.bodies().empty() && w.seeds.empty());   // and gone again
+    }
+}
+
+static void lances() {
+    World w = carrying(Special::Lance, {300, 0});
+    w.spawn_ship(2, 2, {500, 0}, 0); // end on, behind the first
+    w.spawn_ship(3, 3, {300, 60}, 0);
+    w.comets.push_back(comet({620, 0}, {}, 34));
+    CHECK(w.ships[0].charge > 0);
+    const float whole = w.ships[1].hull();
+    for (int i = 0; i < 30; ++i) w.step({});
+    CHECK(w.ships[1].hull() == whole); // there is time to get away
+    size_t most = 1;
+    for (int i = 0; i < 40; ++i) { w.step({}); most = std::max(most, w.comets.size()); }
+    CHECK(w.ships[1].alive && w.ships[1].hull() < 0.85f); // cut up, not killed
+    CHECK(w.ships[2].hull() < 0.9f && w.ships[3].hull() == 1 && w.ships[0].hull() == 1);
+    CHECK(most >= 3);
+    World safe = carrying(Special::Lance, {300, 0}); // a shield and a wall
+    safe.ships[1].shield = Ship::full_shield() * 3;
+    for (int i = 0; i < 70; ++i) safe.step({});
+    CHECK(safe.ships[1].hull() == 1 && safe.ships[1].shield < Ship::full_shield() * 3);
+}
+
+static void tamers() {
+    World w = carrying(Special::Tamer, {420, 0});
+    CHECK(w.ships[0].special == Special::Tamer && w.ships[0].charge == 0); // nothing to grip: kept
+    w.step({});
+    w.comets.push_back(comet({-120, 0}, {0, 0}, 30)); // behind: it has to pass the thrower
+    Inputs in{};
+    in[0].special = true;
+    w.step(in);
+    CHECK(w.ships[0].charge > 0 && w.ships[0].grip == 9999);
+    for (int i = 0; i < 150; ++i) w.step({});
+    CHECK(w.ships[0].special == Special::None && w.ships[0].hull() == 1);
+    CHECK(w.ships[1].hull() < 0.75f && w.stats[0].damage > 10);
+    for (int i = 0; i < 120; ++i) w.step({});
+    for (auto& c : w.comets) CHECK(c.thrown == 0 && len(c.vel) < 260);
+}
+
+static void emps() {
+    for (float range : {200.0f, 380.0f}) {
+        World w = arena();
+        w.spawn_ship(0, 0, {0, 0}, 0);
+        w.spawn_ship(1, 1, {range, 0}, kPi / 2);
+        w.ships[0].special = Special::Emp;
+        Missile m;
+        m.id = 50; m.owner = 1; m.target = 0; m.life = 5; m.pos = {range - 60, 40}; m.angle = kPi;
+        w.missiles.push_back(m);
+        Inputs in{};
+        in[0].special = true;
+        in[1].thrust = 1;
+        w.step(in);
+        const bool hit = range < 300;
+        CHECK((w.ships[1].stun > 0) == hit && w.ships[0].stun == 0 && w.ships[1].hull() == 1);
+        CHECK((w.missiles[0].target < 0) == (range - 60 < tune::kEmpReach));
+        for (int i = 0; i < 60; ++i) w.step(in);
+        CHECK((len(w.ships[1].vel) < 10) == hit);
+        w.missiles.clear();
+        for (int i = 0; i < 100; ++i) w.step(in);
+        CHECK(w.ships[1].stun == 0 && len(w.ships[1].vel) > 60);
+    }
+}
+
 static void centres() {
     for (Centre c : {Centre::Star, Centre::DoubleStar, Centre::BlackHole}) {
         World w = arena(c);
@@ -754,7 +985,9 @@ int main() {
         {"rocks break along their seams", rocks_break_along_their_seams}, {"broken edges fit together", broken_edges_fit_together}, {"rock shapes are solid", rock_shapes_are_solid},
         {"losing modules changes the ship", losing_modules_changes_the_ship},
         {"a lost wing bars one turn", a_lost_wing_bars_one_turn}, {"one engine is still flyable", one_engine_is_still_flyable}, {"flight", flight}, {"partial controls", partial_controls}, {"reversing", reversing}, {"homing", homing},
-        {"missile button", missile_button}, {"mine fly-by", mine_fly_by}, {"debris can make debris", debris_can_make_debris}, {"cover breaks the lock", cover_breaks_the_lock}, {"hits turn rocks", hits_turn_rocks}, {"black holes tear rocks apart", black_holes_tear_rocks_apart}, {"wrecks melt down", wrecks_melt_down}, {"bursts", bursts}, {"packs", packs},
+        {"missile button", missile_button}, {"mine fly-by", mine_fly_by}, {"debris can make debris", debris_can_make_debris}, {"cover breaks the lock", cover_breaks_the_lock}, {"hits turn rocks", hits_turn_rocks}, {"black holes tear rocks apart", black_holes_tear_rocks_apart}, {"wrecks melt down", wrecks_melt_down}, {"bursts", bursts}, {"packs", packs}, {"guns and shields", guns_and_shields}, {"locks on what lies ahead", locks_on_what_lies_ahead},
+        {"one special at a time", one_special_at_a_time}, {"singularities", singularities}, {"lances", lances}, {"tamers", tamers}, {"EMPs", emps},
+        {"rocks break each other", rocks_break_each_other}, {"new rocks can be avoided", new_rocks_can_be_avoided},
         {"centres", centres}, {"comets keep circling", comets_keep_circling}, {"friendly fire", friendly_fire},
         {"repeatable", repeatable}, {"rules", rules}, {"everything stays finite", everything_stays_finite},
     };

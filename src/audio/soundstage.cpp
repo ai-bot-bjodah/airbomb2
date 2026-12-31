@@ -31,7 +31,13 @@ void Soundstage::tick(const World& w, unsigned locals) {
         case EventType::Swallowed: play(e.detail ? Sfx::Inferno : Sfx::Crush, std::min(1.1f, 0.10f + e.size / 32), 0.004f * e.size); break;
         case EventType::Ram: play(Sfx::Ram, near * std::min(1.2f, 0.4f + e.size * 0.2f), 0.05f); break;
         case EventType::Overheat: if (mine(e.ship)) play(Sfx::Overheat, 1, 0); break;
-        case EventType::PackTaken: play(e.detail ? Sfx::PackAmmo : Sfx::PackRepair, near, 0); break;
+        case EventType::PackTaken: play(e.detail > 1 ? Sfx::PackSpecial : e.detail ? Sfx::PackAmmo : Sfx::PackRepair, near, 0); break;
+        case EventType::SeedLaunch: play(Sfx::Seed, near, 0.1f); break;
+        case EventType::WellOpen: play(Sfx::Well, 1, 0.3f); break;
+        case EventType::Charge: play(Sfx::Charge, std::max(near, 0.8f), 0.1f); break; // a warning to everybody
+        case EventType::Beam: play(Sfx::Beam, 1, 0.3f); break;
+        case EventType::Throw: play(Sfx::Throw, 1, 0.2f); break;
+        case EventType::Emp: play(Sfx::Emp, 1, 0.2f); break;
         case EventType::PackDrop: break;
         }
     }

@@ -41,6 +41,7 @@ struct App {
     std::unique_ptr<Match> match;
     Online online;
     Pads pads;
+    Knocks knocks;
     unsigned locals = 0; // bit per slot flown from this computer
     bool running = true, paused = false, demo = false;
     int row = 0;
@@ -283,7 +284,7 @@ struct App {
     }
 
     static void merge(Input& a, const Input& b) {
-        a.fire |= b.fire; a.missile |= b.missile; a.mine |= b.mine; a.flare |= b.flare; a.boost |= b.boost;
+        a.fire |= b.fire; a.missile |= b.missile; a.mine |= b.mine; a.flare |= b.flare; a.boost |= b.boost; a.special |= b.special;
     }
 
     // Two devices flying the same ship.
@@ -305,6 +306,7 @@ struct App {
             in.boost = k[SDL_SCANCODE_J] || k[SDL_SCANCODE_LSHIFT];
             in.flare = k[SDL_SCANCODE_SPACE];
             in.mine = k[SDL_SCANCODE_K];
+            in.special = k[SDL_SCANCODE_L];
         } else {
             in.turn = float(k[SDL_SCANCODE_LEFT]) - float(k[SDL_SCANCODE_RIGHT]);
             in.thrust = k[SDL_SCANCODE_UP];
@@ -314,8 +316,15 @@ struct App {
             in.boost = k[SDL_SCANCODE_RETURN] || k[SDL_SCANCODE_KP_ENTER];
             in.flare = k[SDL_SCANCODE_PERIOD] || k[SDL_SCANCODE_KP_2];
             in.mine = k[SDL_SCANCODE_COMMA] || k[SDL_SCANCODE_KP_3];
+            in.special = k[SDL_SCANCODE_SLASH] || k[SDL_SCANCODE_KP_4];
         }
         return in;
+    }
+
+    void feel(const World& w) {
+        const auto jolts = knocks.tick(w);
+        int player = locals & (locals - 1) ? 0 : -1;
+        for (int i = 0; i < kMaxShips; ++i) if (locals >> i & 1) pads.shake(player < 0 ? player : player++, jolts[size_t(i)]);
     }
 
     void tick() {
@@ -340,6 +349,7 @@ struct App {
                 scene.reset(view, m);
             }
             scene.tick(m.world());
+            feel(m.world());
             if (sound) sound->tick(m.world(), locals);
             return;
         }
@@ -348,6 +358,7 @@ struct App {
         match->step(in);
         if (match->round() != last_round) { last_round = match->round(); next_track(); scene.reset(view, *match); }
         scene.tick(match->world());
+        feel(match->world());
         if (sound) sound->tick(match->world(), locals);
     }
 
@@ -434,10 +445,10 @@ struct App {
             if (on && !v.empty()) v = "<  " + v + "  >";
             draw_row(i, on, o.label, v, on ? lit : plain);
         }
-        const char* help[] = {"PLAYER 1:  W A D FLY   S REVERSE   G CANNON   H MISSILE (HOLD TO LOCK)   J BOOST   K MINE   SPACE FLARE",
-                              "PLAYER 2:  ARROWS FLY   M CANNON   N MISSILE (HOLD)   ENTER BOOST   . FLARE   , MINE",
+        const char* help[] = {"PLAYER 1:  W A D FLY   S REVERSE   G CANNON   H MISSILE (HOLD TO LOCK)   J BOOST   K MINE   SPACE FLARE   L SPECIAL",
+                              "PLAYER 2:  ARROWS FLY   M CANNON   N MISSILE (HOLD)   ENTER BOOST   . FLARE   , MINE   / SPECIAL",
                               "ENTER START    P PAUSE    ESC MENU    F11 FULL SCREEN"};
-        if (pads.any()) view.text(kMid, 847, "CONTROLLER:  LEFT STICK TURN   R2 THRUST   L2 REVERSE   A CANNON   X MISSILE (HOLD)   R1 BOOST   Y MINE   B FLARE   START PAUSE", 10.5f, hint, render::Align::Centre);
+        if (pads.any()) view.text(kMid, 847, "CONTROLLER:  LEFT STICK TURN   R2 THRUST   L2 REVERSE   A CANNON   X MISSILE (HOLD)   R1 BOOST   Y MINE   B FLARE   L1 SPECIAL   START PAUSE", 10.5f, hint, render::Align::Centre);
         for (int i = 0; i < 3; ++i) view.text(kMid, 772 + 25 * float(i), help[i], 10.5f, hint, render::Align::Centre);
     }
     // Automatic light quality: step down when frames come late for a while, step up when everything

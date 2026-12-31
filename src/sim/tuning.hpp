@@ -32,11 +32,14 @@ constexpr float kPullResidual = 0.46f;  // share of lopsided thrust the trim can
 constexpr float kPullOneEngine = 1.05f; // the same with one engine gone: takes about a quarter of the steering to hold a line
 
 // Cannon
-constexpr float kBulletSpeed = 520, kBulletLife = 0.5f, kBulletDamage = 1.0f;
-constexpr int kBurstShots = 4;         // one trigger pull; holding it repeats after the pause
-constexpr float kBurstPause = 0.34f;
-constexpr float kCannonInterval = 0.055f, kCannonSpread = 0.022f, kBrokenNoseSpread = 0.16f;
+constexpr float kBulletSpeed = 520, kBulletLife = 0.58f, kBulletDamage = 1.0f;
+constexpr int kBurstShots = 6;         // one trigger pull; holding it repeats after the pause
+constexpr float kBurstPause = 0.6f;
+constexpr float kCannonInterval = 0.04f, kCannonSpread = 0.022f, kBrokenNoseSpread = 0.16f;
 constexpr float kHeatPerShot = 0.075f, kHeatCooling = 0.38f, kHeatRestart = 0.35f;
+constexpr int kMaxGuns = 4;            // each ammo pack adds one, side by side; they are lost with the ship
+constexpr float kGunFan = 0.025f;      // angle between neighbours: all hit up close, one or two far away
+constexpr float kHeatPerGun = 0.2f;    // extra heat for every gun after the first, relative to one gun
 
 // Missiles: the long-range weapon, only a little faster than a ship at full thrust.
 // Holding the button with an enemy in the cone builds a lock and launches a homing missile when it
@@ -49,7 +52,7 @@ constexpr float kMissileKick = 60, kMissileAccel = 420, kMissileSpeed = 280;
 constexpr float kMissileTurn = 2.4f, kMissileNav = 4, kMissileLife = 6.0f, kMissileArm = 0.12f;
 constexpr float kMissileDamage = 6, kMissileBlast = 34, kMissileBlastDamage = 5;
 constexpr float kLockCone = 0.436f;     // 25 degrees to either side
-constexpr float kLockRange = 780, kLockTime = 0.9f, kLockDecay = 0.8f, kBrokenNoseLock = 2.2f;
+constexpr float kLockRange = 1090, kLockTime = 0.9f, kLockDecay = 0.8f, kBrokenNoseLock = 2.2f;
 
 // Mines and flares
 constexpr int kMaxMines = 2, kMaxFlares = 3;
@@ -82,13 +85,38 @@ constexpr float kFamilyPeace = 1.2f;    // pieces of one rock do not collide for
 constexpr float kBulletMass = 0.4f, kMissileMass = 3; // hits push rocks, and turn them when off-centre
 constexpr float kRockMaxSpin = 5;
 
+// Rocks that run into each other hard enough crack or break. The heavier one suffers less.
+constexpr float kRockBump = 60, kRockCrack = 0.085f; // closing speed that does no harm; damage per unit above it
+
 // Meteors: rock instead of ice. Tougher, heavier, no tail; they cross the arena rather than circle it.
 constexpr float kMeteorRadius = 27, kMeteorToughness = 1.6f, kMeteorDensity = 1.8f; // factors relative to comets
 constexpr float kMeteorSpeedMin = 70, kMeteorSpeedMax = 150;
+constexpr float kMeteorFastShare = 0.12f, kMeteorFastMin = 190, kMeteorFastMax = 300; // the odd one is much faster
+
+// New rocks only appear where nobody who coasts on or stays put would be hit for this long after
+// they turn solid (or after the round starts), with this much room to spare.
+constexpr float kRockWarning = 2.0f, kRockBerth = 30;
 
 // Packs dropped by destroyed comets and meteors: chance by size (small, medium, large)
 constexpr float kDropChance[3] = {0.22f, 0.20f, 0.16f};
 constexpr float kPackLife = 14, kPackReach = 12, kPackRepair = 0.5f; // share of full health
+constexpr float kShield = 0.5f, kShieldFrom = 0.95f; // a repair pack taken by a ship at least this healthy adds a shield worth so much of its health
+
+// Special weapons: rare, one at a time, used up by one shot.
+constexpr float kSpecialChance = 0.02f, kSpecialLife = 18; // per rock shot to pieces; seconds it floats about
+// Singularity: a seed flies ahead, then opens into a black hole for a while. Close in, only a boost gets away.
+constexpr float kSeedSpeed = 330, kSeedFuse = 0.9f;
+constexpr float kWellTime = 4, kWellRise = 0.4f, kWellMu = 2.4e6f, kWellRadius = 17, kWellReach = 330;
+constexpr int kMaxWells = 8;
+// Lance: charges in plain sight while the ship turns slowly, then cuts through everything in line.
+constexpr float kLanceCharge = 1.0f, kLanceTurn = 0.35f, kLanceReach = 900, kLanceWidth = 4;
+constexpr float kLanceDamage = 9, kLanceRock = 40, kLanceKick = 60; // per part it touches: only a sound core survives it
+// Comet tamer: grips the nearest big rock and hurls it at whatever is ahead.
+constexpr float kGripReach = 600, kGripTime = 0.5f, kGripRock = 20, kGripCone = 0.3f;
+constexpr float kThrowSpeed = 420, kThrowTime = 2.5f; // for so long it spares its thrower, who gets the credit
+constexpr float kThrowBlast = 60, kThrowDamage = 14; // where it strikes a ship
+// EMP: no damage, but engines, boosters and seekers are dead for a while.
+constexpr float kEmpReach = 340, kEmpTime = 2;
 
 // Arena centre. Gravity is mu / r^2, faded to zero at kGravityReach so it stays continuous
 // across the wrapped edges.

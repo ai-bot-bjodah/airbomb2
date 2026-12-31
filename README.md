@@ -70,6 +70,7 @@ Each player needs about 35 kB/s down and 1 kB/s up.
 | Boost | J or Left Shift | Enter |
 | Flare | Space | `.` |
 | Mine | K | `,` |
+| Special weapon | L | `/` (the key right of `.`) |
 
 Alone, you can use both sets.
 
@@ -85,22 +86,35 @@ keyboard stays usable beside them. If one drops out, it gets its place back when
 | Turn | left stick or direction pad |
 | Thrust, reverse | R2, L2, or direction pad up and down |
 | Cannon, missile | A, X |
-| Boost | R1 or L1 |
+| Boost | R1 |
+| Special weapon | L1 |
 | Flare, mine | B, Y |
 | Pause, or play again after a match | Start (Menu on a Stadia controller) |
 | Back to the menu, while paused or after a match | Select (Options on a Stadia controller) |
 
 Stick and triggers are analog: small movements give fine control, for aiming and careful flying.
 
+The controller shakes when your ship is hit, and hard when it is lost. Most controllers do this out of the
+box. For a Stadia controller on Linux, your user must be allowed to talk to it directly:
+
+```
+sudo cp docs/linux/70-stadia-controller.rules /etc/udev/rules.d/
+sudo udevadm control --reload
+```
+
+Then switch the controller off and on again.
+
 In the menus, the stick or direction pad chooses, A confirms and B goes back. Online, Select leaves
 the match; names, codes and chat need a keyboard.
 
-- **Cannon:** short range, fires in bursts.
+- **Cannon:** short range, fires in dense bursts with a pause between them. Ammo packs add guns, up to four.
 - **Missiles:** long range. Tap to fire straight ahead. Hold with an enemy inside the cone and the
   ring closes; when it is complete, a homing missile launches. Letting go early cancels, and
   a comet or meteor at least as big as a ship, or a star, between you breaks the lock.
 - **Mines:** a 1.2 s fuse and a huge blast, shown on screen. Drop one beside a slow or resting ship
   while passing at full speed: only a boost will save it. The blast hurts you too, so keep moving.
+- **Locking across the edges:** when the arena wraps around, whatever you see ahead of you can be locked,
+  even if the way round behind you is shorter.
 - **Damage shows in how you fly:** without its left wing a ship cannot turn right, and the other way
   round; losing only the outer wing slows turns to that side. With one engine the ship veers off under
   thrust: steer against it, or throttle back.
@@ -113,7 +127,21 @@ the match; names, codes and chat need a keyboard.
 - **Being chased:** a missile with a red ring around it is after you. Drop a flare, turn across its
   path or boost away; it is only a little faster than you.
 - **Packs:** destroyed comets and meteors sometimes drop one. Green mends your ship and grows back
-  one lost part; yellow refills missiles, mines and flares and cools the cannon.
+  one lost part; if there is (almost) nothing to mend, it puts a green shield around you that takes damage
+  worth half your ship. Yellow refills missiles, mines and flares, cools the cannon and adds a gun, until
+  the ship is lost.
+- **Special weapons** are in rare, round, glowing packs. You carry one at a time: picking up another
+  discards the first, and one shot uses it up. A coloured spark circling a ship shows what it carries.
+  - **Singularity** (violet): a seed flies ahead and opens into a small black hole for four seconds. It
+    pulls on everybody, you too; close in, only a boost gets away.
+  - **Lance** (red): charges for a second while you turn slowly and everybody sees the line. Then it cuts
+    through all ships and rocks on it.
+  - **Comet tamer** (sand): grips the nearest big rock and hurls it at the enemy ahead of you. The rock
+    passes you unharmed. Without a rock in reach, nothing happens and you keep it.
+  - **EMP** (blue): engines, boosters and locks of all enemies around you are dead for two seconds, and
+    missiles nearby lose their target. No damage.
+- **Comets and meteors** crack or break when they collide hard. A few meteors are much faster than the
+  rest. New ones never appear on course to hit you within the next seconds, as long as you hold yours.
 
 ## Music
 

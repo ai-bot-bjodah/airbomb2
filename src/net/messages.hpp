@@ -5,7 +5,7 @@
 
 namespace net {
 
-constexpr unsigned kVersion = 2; // raise whenever anything on the wire changes meaning
+constexpr unsigned kVersion = 4; // raise whenever anything on the wire changes meaning
 constexpr size_t kNameChars = 14, kChatBytes = 160, kPasswordBytes = 24, kCodeLength = 5;
 
 enum class ToServer : uint8_t { Hello = 1, Create, Join, Leave, Config, Ready, Seat, Chat, Start, Input, Ping };

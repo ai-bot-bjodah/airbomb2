@@ -131,6 +131,7 @@ void Match::step(const Inputs& humans) {
                 if (cfg_.world.walls) p = world_.inside(p, 60);
                 bool clear = world_.clearance(p) > 230;
                 for (const Comet& c : world_.comets) clear &= world_.distance(c.pos, p) > c.radius + 90;
+                clear = clear && !world_.rocks_due(p, kRockWarning);
                 if (!clear && attempt < 29) continue;
                 if (world_.clearance(p) > 120) world_.spawn_ship(i, seats_[i].team, p, rng_.range(-kPi, kPi));
                 break;

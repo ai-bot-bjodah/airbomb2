@@ -35,6 +35,7 @@ struct Snapshot {
     std::vector<sim::Missile> missiles;
     std::vector<sim::Mine> mines;
     std::vector<sim::Flare> flares;
+    std::vector<sim::Seed> seeds;
     std::vector<sim::Pack> packs;
     std::vector<sim::Comet> comets;
     std::vector<sim::Debris> new_debris;

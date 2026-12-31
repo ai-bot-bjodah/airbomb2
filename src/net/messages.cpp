@@ -79,7 +79,7 @@ void write_input(Writer& w, uint32_t seq, const Input& in) {
     w.sunit(in.turn);
     w.unit(in.thrust);
     w.unit(in.reverse);
-    w.u8(unsigned(in.fire) << 1 | unsigned(in.missile) << 2 | unsigned(in.mine) << 3 | unsigned(in.flare) << 4 | unsigned(in.boost) << 5);
+    w.u8(unsigned(in.fire) << 1 | unsigned(in.missile) << 2 | unsigned(in.mine) << 3 | unsigned(in.flare) << 4 | unsigned(in.boost) << 5 | unsigned(in.special) << 6);
 }
 
 Input read_input(Reader& r) {
@@ -93,6 +93,7 @@ Input read_input(Reader& r) {
     in.mine = f & 8;
     in.flare = f & 16;
     in.boost = f & 32;
+    in.special = f & 64;
     return in;
 }
 

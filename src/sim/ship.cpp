@@ -111,7 +111,10 @@ void Ship::refresh() {
     if (!has(Module::PylonR)) rack[1] = 0;
 }
 
+float Ship::full_shield() { return totals().hp * tune::kShield; }
+
 void Ship::repair() {
+    if (hull() >= tune::kShieldFrom) shield = full_shield();
     // What a crippled ship misses most comes back first.
     for (Module m : {Module::EngineL, Module::EngineR, Module::SteerFore, Module::SteerAft, Module::Nose, Module::InnerL,
                      Module::InnerR, Module::OuterL, Module::OuterR, Module::PylonL, Module::PylonR}) {
@@ -134,19 +137,23 @@ void Ship::restock() {
         if (has(side ? Module::PylonR : Module::PylonL)) rack[side] = tune::kMissilesPerPylon;
     mines = tune::kMaxMines;
     flares = tune::kMaxFlares;
+    guns = std::min(guns + 1, tune::kMaxGuns);
     heat = 0;
     overheated = false;
 }
 
 void Ship::fly(const Input& in, Vec2 external) {
     const float dt = tune::kDt;
-    const float turn = std::clamp(in.turn, -1.0f, 1.0f) * (in.turn > 0 ? left : right);
-    const float throttle = std::clamp(in.thrust, 0.0f, 1.0f);
+    const bool dead = stun > 0; // no engines
+    const float slowed_by = special == Special::Lance && charge > 0 ? tune::kLanceTurn : 1.0f;
+    const float turn = std::clamp(in.turn, -1.0f, 1.0f) * (in.turn > 0 ? left : right) * slowed_by;
+    const float throttle = dead ? 0.0f : std::clamp(in.thrust, 0.0f, 1.0f);
+    stun = std::max(0.0f, stun - dt);
 
     boost_wait = std::max(0.0f, boost_wait - dt);
-    boost_left = std::max(0.0f, boost_left - dt);
+    boost_left = dead ? 0.0f : std::max(0.0f, boost_left - dt);
     const float engines = 0.5f * (float(has(Module::EngineL)) + float(has(Module::EngineR)));
-    if (in.boost && boost_wait <= 0 && engines > 0) {
+    if (in.boost && !dead && boost_wait <= 0 && engines > 0) {
         boost_left = tune::kBoostTime;
         boost_wait = tune::kBoostCooldown;
     }
@@ -163,7 +170,7 @@ void Ship::fly(const Input& in, Vec2 external) {
     accel += forward() * (thrust_accel * throttle);
     if (boosting) accel += forward() * (tune::kBoostAccel * engines);
     reversing = 0;
-    if (in.reverse > 0 && !boosting) {
+    if (in.reverse > 0 && !boosting && !dead) {
         const float backwards = -dot(vel, forward());
         reversing = std::min(in.reverse, 1.0f) * (has(Module::SteerFore) ? 1.0f : tune::kReverseWorn) * std::clamp((tune::kReverseCap - backwards) / 30, 0.0f, 1.0f);
         accel -= forward() * (tune::kReverseAccel * reversing);

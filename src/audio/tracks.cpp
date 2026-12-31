@@ -28,8 +28,25 @@ constexpr Chord kGlassTail[] = { // B minor and its bright neighbours
 constexpr Chord kNoReturn[] = { // C sharp, dark clusters
     {37, {49, 56, 59, 62, 64}, {1, 2, 0}}, {38, {50, 54, 57, 61, 62}, {0, 2, 1}}, {35, {47, 54, 59, 61, 62}, {0, 1, 2}},
 };
+constexpr Chord kEmberWaltz[] = { // G minor, in three, warm and a little sad
+    {43, {50, 55, 58, 62, 65}, {1, 2, 3}}, {39, {51, 55, 58, 62, 67}, {2, 3, 1}}, {36, {51, 55, 58, 60, 62}, {3, 0, 1}},
+    {38, {50, 55, 57, 60, 62}, {0, 0, 1}},
+};
+constexpr Chord kSolarSails[] = { // E major, open sky
+    {40, {52, 56, 59, 63, 66}, {1, 2, 3}}, {33, {52, 57, 61, 64, 68}, {0, 3, 2}}, {37, {52, 56, 59, 61, 68}, {1, 3, 1}},
+    {35, {54, 59, 61, 64, 66}, {0, 2, 1}},
+};
+constexpr Chord kSeventhMoon[] = { // F sharp phrygian, limping in seven
+    {42, {54, 57, 61, 64, 68}, {1, 2, 3}}, {38, {54, 57, 61, 62, 66}, {2, 0, 3}}, {43, {54, 55, 59, 62, 66}, {0, 0, 3}},
+    {37, {54, 56, 59, 61, 66}, {0, 1, 0}},
+};
+constexpr Chord kRedShift[] = { // C minor, straight ahead at full speed
+    {36, {48, 51, 55, 58, 62}, {1, 2, 0}}, {44, {48, 51, 56, 60, 63}, {2, 3, 0}}, {41, {48, 53, 56, 60, 63}, {3, 0, 1}},
+    {43, {50, 53, 55, 60, 65}, {0, 0, 1}},
+};
 
-constexpr std::array<int, 8> kRolling{0, 2, 4, 1, 3, 2, 4, 3}, kClimb{0, 1, 2, 3, 4, 3, 2, 1}, kHammer{0, 0, 2, 0, 1, 0, 3, 2}, kLeaps{0, 3, 1, 4, 2, 4, 1, 3};
+constexpr std::array<int, 8> kRolling{0, 2, 4, 1, 3, 2, 4, 3}, kClimb{0, 1, 2, 3, 4, 3, 2, 1}, kHammer{0, 0, 2, 0, 1, 0, 3, 2}, kLeaps{0, 3, 1, 4, 2, 4, 1, 3},
+                             kSwing{0, 2, 3, 1, 4, 3, 0, 4}, kRunning{0, 1, 0, 2, 0, 3, 0, 4};
 
 constexpr Track kTracks[] = {
     {.id = "perihelion", .title = "DUST OF PERIHELION", .chords = kPerihelion, .bpm = 76, .steps = 16, .bars = 3, .gain = 1.0f,
@@ -50,6 +67,18 @@ constexpr Track kTracks[] = {
     {.id = "no-return", .title = "POINT OF NO RETURN", .chords = kNoReturn, .bpm = 50, .steps = 16, .bars = 3, .gain = 1.35f,
      .saw = 0.7f, .glass = 0.3f, .filter = 430, .wander = 260, .bass = 0.12f, .throb = 0.3f, .bells = 0.09f, .bell_ratio = 1.41f, .bell_length = 0.5f,
      .pluck_floor = 0, .pluck = 0.12f, .pluck_decay = 3.5f, .pluck_octave = -12, .figure = kLeaps, .wind = 1, .kick = 0.8f},
+    {.id = "ember-waltz", .title = "EMBER WALTZ", .chords = kEmberWaltz, .bpm = 96, .steps = 12, .bars = 4, .gain = 1.08f,
+     .saw = 0.3f, .glass = 0.8f, .filter = 1100, .wander = 380, .bass = 0.085f, .throb = 0.35f, .bells = 0.3f, .bell_ratio = 2.76f, .bell_length = 1.6f,
+     .pluck_floor = 0.35f, .pluck = 0.13f, .pluck_decay = 6, .pluck_octave = 0, .figure = kSwing, .wind = 0, .kick = 0.3f},
+    {.id = "solar-sails", .title = "SOLAR SAILS", .chords = kSolarSails, .bpm = 112, .steps = 16, .bars = 4, .gain = 1.2f,
+     .saw = 0.45f, .glass = 0.35f, .filter = 1300, .wander = 600, .bass = 0.08f, .throb = 0.2f, .bells = 0.16f, .bell_ratio = 4.0f, .bell_length = 1.3f,
+     .pluck_floor = 0.6f, .pluck = 0.13f, .pluck_decay = 8, .pluck_octave = 12, .figure = kClimb, .wind = 0.15f, .kick = 0.6f},
+    {.id = "seventh-moon", .title = "SEVENTH MOON", .chords = kSeventhMoon, .bpm = 92, .steps = 14, .bars = 3, .gain = 1.2f,
+     .saw = 0.6f, .glass = 0.6f, .filter = 620, .wander = 320, .bass = 0.1f, .throb = 0.5f, .bells = 0.2f, .bell_ratio = 1.73f, .bell_length = 0.8f,
+     .pluck_floor = 0.45f, .pluck = 0.16f, .pluck_decay = 4.5f, .pluck_octave = -12, .figure = kSwing, .wind = 0.4f, .kick = 0.7f},
+    {.id = "red-shift", .title = "RED SHIFT", .chords = kRedShift, .bpm = 126, .steps = 16, .bars = 4, .gain = 0.8f,
+     .saw = 1, .glass = 0, .filter = 640, .wander = 280, .bass = 0.1f, .throb = 0.9f, .bells = 0.08f, .bell_ratio = 3.0f, .bell_length = 1.8f,
+     .pluck_floor = 0.55f, .pluck = 0.16f, .pluck_decay = 10, .pluck_octave = 0, .figure = kRunning, .wind = 0, .kick = 1.1f},
 };
 
 } // namespace

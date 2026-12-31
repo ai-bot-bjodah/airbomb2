@@ -14,6 +14,41 @@ static float axis(SDL_GameController* d, SDL_GameControllerAxis a, float dead) {
 // Small movements of the stick turn the ship gently, for aiming; all the way still turns at full rate.
 static float gentle(float v) { return v * (0.4f + 0.6f * v * v); }
 
+std::array<Jolt, sim::kMaxShips> Knocks::tick(const sim::World& w) {
+    std::array<Jolt, sim::kMaxShips> out;
+    auto feel = [&](int ship, Jolt j) { if (ship >= 0 && j.power > out[size_t(ship)].power) out[size_t(ship)] = j; };
+    for (size_t i = 0; i < w.ships.size(); ++i) {
+        const sim::Ship& s = w.ships[i];
+        float now = s.alive ? s.shield : 0;
+        if (s.alive) for (const auto& m : s.mod) if (m.attached) now += m.hp;
+        const float lost = before_[i] - now; // fire and heat gnaw slower than this per step
+        if (s.alive && lost > 0.4f) feel(int(i), {std::min(0.75f, 0.22f + 0.06f * lost), 90 + int(std::min(lost, 12.0f) * 15)});
+        before_[i] = now;
+        if (s.alive && s.stun > stun_[i] + 0.5f) feel(int(i), {0.55f, 500});
+        stun_[i] = s.alive ? s.stun : 0;
+    }
+    for (const sim::Event& e : w.events) {
+        if (e.type == sim::EventType::ModuleLost) feel(e.ship, {0.65f, 260});
+        if (e.type == sim::EventType::Beam) feel(e.ship, {0.5f, 250});
+        if (e.type == sim::EventType::ShipLost) feel(e.ship, {0.95f, 800});
+        if (e.type == sim::EventType::Swallowed) feel(e.ship, {1, 1300}); // a star or a black hole
+    }
+    return out;
+}
+
+void Pads::shake(int player, Jolt j) {
+    if (j.power <= 0) return;
+    if (player < 0) player = pads_[1].device && (!pads_[0].device || pads_[1].used > pads_[0].used);
+    Pad& p = pads_[size_t(player)];
+    const Uint32 now = SDL_GetTicks();
+    if (!p.device || (now < p.calm && j.power < p.shaking)) return;
+    p.shaking = j.power;
+    p.calm = now + Uint32(j.ms);
+    // The heavy motor for the big ones, the light one for every tick on the hull.
+    const float heavy = std::clamp(j.power * 1.5f - 0.45f, 0.0f, 1.0f);
+    SDL_GameControllerRumble(p.device, Uint16(65535 * heavy), Uint16(65535 * std::min(1.0f, j.power)), Uint32(j.ms));
+}
+
 void Pads::start() {
     if (SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER) < 0) SDL_Log("no game controllers: %s", SDL_GetError());
 }
@@ -52,6 +87,7 @@ std::optional<Pads::Press> Pads::handle(const SDL_Event& e) {
         const int p = player_of(e.cbutton.which);
         if (p < 0) return {};
         pads_[size_t(p)].awake = true;
+        pads_[size_t(p)].used = SDL_GetTicks();
         return Press{p, SDL_GameControllerButton(e.cbutton.button)};
     }
     if (e.type == SDL_CONTROLLERAXISMOTION) {
@@ -63,6 +99,7 @@ std::optional<Pads::Press> Pads::handle(const SDL_Event& e) {
         int& was = pads_[size_t(p)].pushed[upright];
         // Where the stick is now: before its first real move, SDL also reports where it seemed to rest.
         const int value = SDL_GameControllerGetAxis(pads_[size_t(p)].device, SDL_GameControllerAxis(e.caxis.axis));
+        if (std::abs(value) > 12000) pads_[size_t(p)].used = SDL_GetTicks();
         const int size = std::abs(value), side = value < 0 ? -1 : 1;
         // Let go further back than it took to push, so a trembling thumb is one push.
         const int now = size > 20000 || (size > 12000 && was == side) ? side : 0;
@@ -80,7 +117,8 @@ sim::Input Pads::tap(SDL_GameControllerButton b) {
     in.missile = b == SDL_CONTROLLER_BUTTON_X;
     in.flare = b == SDL_CONTROLLER_BUTTON_B;
     in.mine = b == SDL_CONTROLLER_BUTTON_Y;
-    in.boost = b == SDL_CONTROLLER_BUTTON_LEFTSHOULDER || b == SDL_CONTROLLER_BUTTON_RIGHTSHOULDER;
+    in.boost = b == SDL_CONTROLLER_BUTTON_RIGHTSHOULDER;
+    in.special = b == SDL_CONTROLLER_BUTTON_LEFTSHOULDER;
     return in;
 }
 
@@ -93,7 +131,8 @@ sim::Input Pads::read(int player) const {
     in.missile = held(SDL_CONTROLLER_BUTTON_X);
     in.flare = held(SDL_CONTROLLER_BUTTON_B);
     in.mine = held(SDL_CONTROLLER_BUTTON_Y);
-    in.boost = held(SDL_CONTROLLER_BUTTON_LEFTSHOULDER) || held(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER);
+    in.boost = held(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER);
+    in.special = held(SDL_CONTROLLER_BUTTON_LEFTSHOULDER);
     in.turn = std::clamp(float(held(SDL_CONTROLLER_BUTTON_DPAD_LEFT)) - float(held(SDL_CONTROLLER_BUTTON_DPAD_RIGHT))
                          - (pads_[size_t(player)].awake ? gentle(axis(d, SDL_CONTROLLER_AXIS_LEFTX, 0.12f)) : 0.0f), -1.0f, 1.0f);
     in.thrust = held(SDL_CONTROLLER_BUTTON_DPAD_UP) ? 1.0f : std::max(0.0f, axis(d, SDL_CONTROLLER_AXIS_TRIGGERRIGHT, 0.05f));

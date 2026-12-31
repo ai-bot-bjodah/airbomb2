@@ -44,8 +44,12 @@ private:
     struct Flash { sim::Vec2 at; float reach; Colour power; float left, life; };
     Particles fx_;
     std::vector<Flash> flashes_;
+    struct Ray { sim::Vec2 from, way; float left; }; // a lance that has just fired
+    std::vector<Ray> rays_;
+    void streak(render::Renderer& r, sim::Vec2 from, sim::Vec2 way, float width, Colour c, float wobble = 0); // a line of light, across the edges too
     std::vector<Sinking> sinking_;
     std::array<sim::Ship, sim::kMaxShips> ships_before_{}; // as of the previous step
+    std::array<float, sim::kMaxShips> shield_hit_{}; // how brightly a shield still flashes
     std::vector<sim::Comet> rocks_before_;
     sim::Rng rng_{7};
     float shake_ = 0, clock_ = 0, feast_ = 0; // feast: how brightly the black hole flares after a meal

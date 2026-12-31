@@ -9,7 +9,7 @@
 
 namespace render {
 
-enum Sprite { kModuleSprites = 0, kMissile = 12, kMine, kRepair, kAmmo, kFinL, kFinR, kFlapL, kFlapR, kSprites };
+enum Sprite { kModuleSprites = 0, kMissile = 12, kMine, kRepair, kAmmo, kFinL, kFinR, kFlapL, kFlapR, kSingularity, kLance, kTamer, kEmp, kSprites };
 
 struct Image { int w = 0, h = 0; std::vector<uint8_t> px; }; // RGBA8, first row at the bottom
 

@@ -164,7 +164,8 @@ void Remote::apply(Snapshot&& s) {
     const World before = *now_;
     World& w = *now_;
     w.forecast(pilot_);
-    w.set_ticks(s.tick);
+    w.seeds = std::move(s.seeds);
+    w.set_ticks(s.tick); // also puts the stars and black holes in place
     w.ships = s.ships;
     w.bullets = std::move(s.bullets);
     w.missiles = std::move(s.missiles);

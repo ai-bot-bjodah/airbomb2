@@ -269,7 +269,7 @@ Team colours are backed by shape markers for colour-blind players, and flashes c
 - One synth in C++ fills the output buffer; the code is the same on desktop and web.
 - **Music:** slow evolving pads, a soft bass and sparse bells over a generated chord progression,
   with reverb. Layers enter and filters open as the action builds. It never loops audibly.
-- **Tracks:** six named ones, each a set of chords and playing instructions in
+- **Tracks:** ten named ones, each a set of chords and playing instructions in
   `src/audio/tracks.cpp`. Every round starts another; players can listen to them and switch any off.
 - **Effects:** cannon, missile launch and flight, lock tone, explosions by size, hull hits, module
   tearing off, comet cracking, fire, boost, flares, engine hum, menu clicks. Panned by position.

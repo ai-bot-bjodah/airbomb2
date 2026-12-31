@@ -144,6 +144,26 @@ Drawing drawing(int sprite) {
         for (int i = 0; i < 8; ++i) d.plates.push_back({wheel(polar(kTau * float(i) / 8, 6.3f), 0.7f, 8), Steel, 0.6f, 0.4f, 0});
         return d;
     }
+    case kSingularity:
+    case kLance:
+    case kTamer:
+    case kEmp: { // round, where the ordinary packs are square
+        Drawing d{{{wheel({}, 10.5f, 20), Dark, 1.2f, 1.2f, 0.2f}, {wheel({}, 9.2f, 20), Steel, 0.3f, 0.4f, 0.1f}, {wheel({}, 8.1f, 20), Dark, 0.1f, 0.3f, 0.1f}}, {}};
+        if (sprite == kSingularity) {
+            for (int i = 0; i < 6; ++i) { const Vec2 a = polar(kTau * float(i) / 6, 5.6f), b = polar(kTau * float(i) / 6 + 0.75f, 5.0f), c = polar(kTau * float(i) / 6 + 0.1f, 3.9f); d.plates.push_back({{a, b, c}, Light, 0.4f, 0.5f, 0.1f}); }
+            d.plates.push_back({wheel({}, 1.9f, 14), Light, 0.4f, 0.8f});
+        } else if (sprite == kLance) {
+            d.plates.push_back({{{-6.4f, -0.9f}, {3, -0.9f}, {6.8f, 0}, {3, 0.9f}, {-6.4f, 0.9f}}, Light, 0.4f, 0.6f, 0});
+            for (float y : {-3.4f, 3.4f}) d.plates.push_back({box(-3.5f, y - 0.5f, 1.5f, y + 0.5f), Light, 0.3f, 0.3f, 0.1f});
+        } else if (sprite == kTamer) {
+            d.plates.push_back({wheel({2.6f, 0}, 3.0f, 7), Light, 0.6f, 1.2f});
+            for (float y : {-3.6f, 0.0f, 3.6f}) d.plates.push_back({box(-6.2f + std::abs(y) * 0.3f, y - 0.5f, -2.0f + std::abs(y) * 0.5f, y + 0.5f), Light, 0.3f, 0.3f, 0.1f});
+        } else { // a bolt, in two convex halves
+            d.plates.push_back({{{-3.4f, -0.8f}, {1.8f, -0.8f}, {2.6f, 6.4f}}, Light, 0.4f, 0.5f, 0.1f});
+            d.plates.push_back({{{-2.6f, -6.4f}, {3.4f, 0.8f}, {-1.8f, 0.8f}}, Light, 0.4f, 0.5f, 0.1f});
+        }
+        return d;
+    }
     case kRepair:
     case kAmmo: {
         Drawing d{{{box(-9, -9, 9, 9), Dark, 1.2f, 1.2f, 1.6f}, {box(-7.6f, -7.6f, 7.6f, 7.6f), Steel, 0.2f, 0.4f, 1.2f}, {box(-6.6f, -6.6f, 6.6f, 6.6f), Dark, 0.1f, 0.3f, 1.0f}}, {}};
@@ -164,7 +184,7 @@ uint8_t byte(float v) { return uint8_t(std::clamp(v, 0.0f, 1.0f) * 255 + 0.5f); 
 } // namespace
 
 Atlas paint_atlas() {
-    constexpr int kW = 1024, kH = 512, kPad = 6;
+    constexpr int kW = 1024, kH = 1024, kPad = 6;
     Atlas a;
     a.colour = {kW, kH, std::vector<uint8_t>(size_t(kW * kH * 4), 0)};
     a.relief = {kW, kH, std::vector<uint8_t>(size_t(kW * kH * 4), 0)};
@@ -173,7 +193,7 @@ Atlas paint_atlas() {
     int x0 = 0, y0 = 0, shelf = 0;
     for (int s = 0; s < kSprites; ++s) {
         const Drawing d = drawing(s);
-        const bool hull = s < kMissile || s >= kFinL;
+        const bool hull = s < kMissile || (s >= kFinL && s <= kFlapR);
         const float kDensity = hull || s == kMissile ? 14 : 8; // pixels per unit
         const float scale = hull ? tune::kShipScale : 1.0f;
         Vec2 lo{1e9f, 1e9f}, hi{-1e9f, -1e9f};

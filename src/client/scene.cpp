@@ -12,6 +12,7 @@ namespace {
 constexpr Module kDrawOrder[] = {Module::PylonL, Module::PylonR, Module::OuterL, Module::OuterR, Module::SteerAft, Module::EngineL, Module::EngineR,
                                  Module::InnerL, Module::InnerR, Module::SteerFore, Module::Nose, Module::Core};
 constexpr float kS = tune::kShipScale;
+constexpr float kShieldRadius = 25;
 constexpr Colour kEngine{0.35f, 0.6f, 1.0f, 1}, kBoost{0.6f, 0.8f, 1.0f, 1}, kFire{1.0f, 0.42f, 0.10f, 1}, kHot{1.0f, 0.78f, 0.45f, 1};
 constexpr Colour kIce{0.45f, 0.75f, 1.0f, 1}, kRepairGreen{0.25f, 1.0f, 0.45f, 1}, kAmmoAmber{1.0f, 0.65f, 0.15f, 1};
 
@@ -23,6 +24,12 @@ template <class F> void on_screen(bool walls, Vec2 p, float reach, F f) {
     for (int i = x > kArenaW - reach ? -1 : 0; i <= (x < reach ? 1 : 0); ++i)
         for (int j = y > render::kViewH - reach ? -1 : 0; j <= (y < render::kHudH + reach ? 1 : 0); ++j)
             f(x + float(i) * kArenaW, y + float(j) * kArenaH);
+}
+
+constexpr const char* kSpecialName[] = {"", "SINGULARITY", "LANCE", "COMET TAMER", "EMP"};
+Colour special_colour(Special s) {
+    static constexpr Colour c[] = {{1, 1, 1, 1}, {0.66f, 0.30f, 1, 1}, {1, 0.20f, 0.42f, 1}, {1, 0.86f, 0.62f, 1}, {0.25f, 0.72f, 1, 1}};
+    return c[size_t(s)];
 }
 
 float fuse_blink(float age) { const float t = age / tune::kMineFuse; return std::fmod(t * t * 9, 1.0f) < 0.5f ? 1.0f : 0.0f; }
@@ -49,8 +56,10 @@ Colour Scene::trim(const Ship& s) const {
 void Scene::reset(Renderer& r, const Match& m) {
     fx_.clear();
     flashes_.clear();
+    rays_.clear();
     sinking_.clear();
     ships_before_ = {};
+    shield_hit_ = {};
     rocks_before_.clear();
     shake_ = feast_ = 0;
     walls_ = m.world().config().walls;
@@ -85,7 +94,7 @@ void Scene::tick(const World& w) {
     for (const Event& e : w.events) {
         switch (e.type) {
         case EventType::Shot:
-            fx_.add(e.pos, e.vel, {Puff::Glow, 0.05f, 9, 0, 0, render::bright(kHot, 2.5f)});
+            fx_.add(e.pos, e.vel, {Puff::Glow, 0.05f, 7 + 2 * float(std::clamp(e.detail, 1, tune::kMaxGuns)), 0, 0, render::bright(kHot, 2.5f)});
             flash(e.pos, 20, render::bright(kHot, 1.6f), 0.06f);
             break;
         case EventType::Hit:
@@ -119,7 +128,7 @@ void Scene::tick(const World& w) {
             flash(e.pos, 110, render::bright(kHot, 8), 0.9f);
             shake_ = 11;
             break;
-        case EventType::CometHit: spray(e.pos, e.vel, 5, 110, {Puff::Spark, 0.4f, 0.8f, 2, 0, render::bright(kIce, 1.6f)}); break;
+        case EventType::CometHit: spray(e.pos, e.vel, 4 + int(std::min(e.size, 12.0f) * 1.5f), 110, {Puff::Spark, 0.4f, 0.8f, 2, 0, render::bright(kIce, 1.6f)}); break;
         case EventType::CometBreak:
             for (int i = 0; i < int(e.size * 1.1f); ++i) { // dust from the opening seams, not from one point
                 const Vec2 off = any() * (e.size * std::sqrt(rng_.uniform()) * 0.8f);
@@ -131,10 +140,12 @@ void Scene::tick(const World& w) {
             break;
         case EventType::Swallowed: {
             // e.pos lies just inside the star or hole; effects start at the surface above it.
+            const Body* at_body = nullptr;
             Vec2 centre, up{0, 1};
             float radius = 0, best = 1e9f;
             for (const Body& b : w.bodies())
-                if (const float d = dist(b.pos, e.pos); d < best) { best = d; centre = b.pos; radius = b.radius; up = unit(delta(b.pos, e.pos)); }
+                if (const float d = dist(b.pos, e.pos); d < best) { best = d; at_body = &b; centre = b.pos; radius = b.radius; up = unit(delta(b.pos, e.pos)); }
+            if (!at_body) break; // a singularity that has closed by now
             const Vec2 at = fold(centre + up * radius), side = perp(up);
             {
                 Sinking k;
@@ -165,7 +176,7 @@ void Scene::tick(const World& w) {
                 fx_.add(at, up * 25, {Puff::Ring, 0.6f, 8, 0, 190 * k, render::bright(kFire, 0.6f)});
                 flash(fold(at + up * 14), 40 + 70 * k, render::bright(kHot, 2 + 5 * k), 0.35f + 0.6f * k);
             } else if (e.ship < 0 && !e.rock) {
-                cross_horizon(w.bodies()[0], up, e.vel, k); // small things go at once; ships and rocks when they have sunk
+                cross_horizon(*at_body, up, e.vel, k); // small things go at once; ships and rocks when they have sunk
             }
             if (e.detail && k > 0.4f) shake_ = std::min(11.0f, shake_ + 7 * k);
             break;
@@ -177,10 +188,42 @@ void Scene::tick(const World& w) {
             fx_.add(e.pos, e.vel * 0.3f, {Puff::Ring, 0.3f, 8, 0, 190, render::bright(kBoost, 0.8f)});
             break;
         case EventType::PackTaken: {
-            const Colour c = e.detail ? kAmmoAmber : kRepairGreen;
+            const Colour c = e.detail > 1 ? special_colour(special_in(PackKind(e.detail))) : e.detail ? kAmmoAmber : kRepairGreen;
             spray(e.pos, e.vel * 0.5f, 26, 130, {Puff::Spark, 0.7f, 1.0f, 1.5f, 0, render::bright(c, 2.5f)});
             fx_.add(e.pos, e.vel * 0.5f, {Puff::Ring, 0.45f, 8, 0, 90, render::bright(c, 1.2f)});
             flash(e.pos, 40, render::bright(c, 2), 0.35f);
+            break;
+        }
+        case EventType::PackDrop:
+            if (e.size > 0) { // something special
+                fx_.add(e.pos, e.vel * 0.3f, {Puff::Ring, 0.8f, 10, 0, 170, {0.8f, 0.8f, 1, 1}});
+                flash(e.pos, 70, {2, 2, 2.6f, 1}, 0.6f);
+            }
+            break;
+        case EventType::WellOpen:
+            fx_.add(e.pos, {}, {Puff::Ring, 0.5f, 260, 0, -480, render::bright(special_colour(Special::Singularity), 1.0f)}); // falls inwards
+            flash(e.pos, 110, render::bright(special_colour(Special::Singularity), 5), 0.6f);
+            shake_ = std::min(11.0f, shake_ + 5);
+            break;
+        case EventType::Beam: {
+            rays_.push_back({e.pos, e.vel, 0.4f});
+            const Colour c = special_colour(Special::Lance);
+            for (float d = 0; d < len(e.vel); d += 9) fx_.add(fold(e.pos + unit(e.vel) * d), any() * rng_.range(5, 45), {Puff::Spark, rng_.range(0.3f, 0.9f), 0.9f, 1.5f, 0, render::bright(c, 2.5f)});
+            for (float d = 0; d < len(e.vel); d += 90) flash(fold(e.pos + unit(e.vel) * d), 60, render::bright(c, 3), 0.35f);
+            shake_ = std::min(11.0f, shake_ + 6);
+            break;
+        }
+        case EventType::Throw:
+            fx_.add(e.pos, {}, {Puff::Ring, 0.4f, e.size, 0, 200, render::bright(special_colour(Special::Tamer), 1.0f)});
+            flash(e.pos, 70, render::bright(special_colour(Special::Tamer), 3), 0.4f);
+            shake_ = std::min(11.0f, shake_ + 3);
+            break;
+        case EventType::Emp: {
+            const Colour c = special_colour(Special::Emp);
+            fx_.add(e.pos, {}, {Puff::Ring, 0.55f, 15, 0, (e.size - 15) / 0.45f, render::bright(c, 2.2f)});
+            fx_.add(e.pos, {}, {Puff::Glow, 0.35f, 90, 0, 300, render::bright(c, 0.7f)});
+            for (int i = 0; i < 150; ++i) { const Vec2 out = any(); fx_.add(e.pos, out * rng_.range(350, 760), {Puff::Spark, rng_.range(0.2f, 0.5f), 1.0f, 0.6f, 0, render::bright(c, 2.5f)}); }
+            flash(e.pos, 200, render::bright(c, 4), 0.5f);
             break;
         }
         default: break;
@@ -189,6 +232,30 @@ void Scene::tick(const World& w) {
 
     for (const Ship& s : w.ships) {
         if (!s.alive) continue;
+        if (const float before = ships_before_[size_t(s.id)].alive ? ships_before_[size_t(s.id)].shield : 0.0f; before > 0 || s.shield > 0) {
+            float& hit = shield_hit_[size_t(s.id)];
+            hit = std::min(1.0f, hit * 0.90f + std::max(0.0f, before - s.shield) * 0.25f);
+            if (before > 0 && s.shield <= 0) { // it bursts
+                hit = 0;
+                for (int i = 0; i < 40; ++i) {
+                    const Vec2 out = any();
+                    fx_.add(fold(s.pos + out * kShieldRadius), s.vel * 0.6f + out * rng_.range(20, 150), {Puff::Spark, rng_.range(0.3f, 0.8f), 1.0f, 1.8f, 0, render::bright(kRepairGreen, 2.5f)});
+                }
+                fx_.add(s.pos, s.vel * 0.5f, {Puff::Ring, 0.35f, kShieldRadius, 0, 130, render::bright(kRepairGreen, 1.0f)});
+            } else if (rng_.chance(0.25f)) { // glitter running along it
+                const Vec2 out = any();
+                fx_.add(fold(s.pos + out * kShieldRadius), s.vel + perp(out) * rng_.range(20, 45), {Puff::Spark, rng_.range(0.2f, 0.5f), 0.7f, 0.5f, 0, render::bright(kRepairGreen, 2.0f)});
+            }
+        }
+        if (s.stun > 0 && rng_.chance(0.8f)) { // little discharges all over a paralysed ship
+            const Vec2 out = any();
+            fx_.add(fold(s.pos + out * rng_.range(3, 18)), s.vel + any() * 130, {Puff::Spark, rng_.range(0.06f, 0.18f), 1.2f, 0, 0, render::bright(special_colour(Special::Emp), 3)});
+            if (rng_.chance(0.15f)) flash(s.pos, 30, render::bright(special_colour(Special::Emp), 1.5f), 0.1f);
+        }
+        if (s.special == Special::Lance && s.charge > 0) { // light gathers at the nose
+            const Vec2 out = any(), tip = s.world({22 * kS, 0});
+            fx_.add(fold(tip + out * 32), s.vel - out * 110, {Puff::Spark, 0.28f, 1.0f, 0, 0, render::bright(special_colour(Special::Lance), 2.5f)});
+        }
         const bool boosting = s.boost_left > 0;
         for (Module m : {Module::EngineL, Module::EngineR}) {
             if (!s.has(m) || !rng_.chance(s.thrusting * 1.5f)) continue; // a thin trail at low thrust
@@ -270,6 +337,24 @@ void Scene::tick(const World& w) {
         fx_.add(fold(c.pos + from), drift, {Puff::Fog, rng_.range(4.5f, 8.5f), c.radius * rng_.range(0.40f, 0.65f), 0.06f, 4.0f, {0.50f, 0.74f, 1.0f, 0.085f + 0.065f * std::min(warmth, 1.0f)}}, rng_.uniform());
         if (rng_.chance(0.10f)) fx_.add(fold(c.pos + from), drift * 2.2f + c.vel * 0.2f, {Puff::Spark, 1.6f, 0.4f, 0.3f, 0, render::bright(kIce, 0.6f)});
     }
+    for (const Comet& c : w.comets)
+        if (c.thrown > 0)
+            for (int i = 0; i < 2; ++i) {
+                const Vec2 off = any() * (c.radius * std::sqrt(rng_.uniform()));
+                fx_.add(fold(c.pos + off), c.vel * 0.25f + any() * 15, {Puff::Glow, rng_.range(0.25f, 0.6f), 7, 1, -6, render::bright(render::mix(special_colour(Special::Tamer), kFire, 0.5f), 0.7f)});
+            }
+    for (const Seed& s : w.seeds)
+        if (s.age < tune::kSeedFuse) {
+            const Vec2 out = any();
+            fx_.add(fold(s.pos + out * 26), s.vel - out * 90 + perp(out) * 60, {Puff::Spark, 0.25f, 0.9f, 0, 0, render::bright(special_colour(Special::Singularity), 2.5f)});
+        } else if (s.age < tune::kSeedFuse + tune::kWellTime - 0.4f) { // spirals in from where the pull begins to tell
+            for (int i = 0; i < 2; ++i) {
+                const Vec2 out = any();
+                fx_.add(fold(s.pos + out * rng_.range(60, 190)), out * -120 + perp(out) * 130, {Puff::Spark, rng_.range(0.4f, 0.8f), 0.8f, 0, 0, render::bright(special_colour(Special::Singularity), 1.6f)});
+            }
+        }
+    for (Ray& k : rays_) k.left -= tune::kDt;
+    std::erase_if(rays_, [](const Ray& k) { return k.left <= 0; });
     for (Sinking& s : sinking_) sink(s, w);
     std::erase_if(sinking_, [](const Sinking& s) { return s.age < 0; });
     ships_before_ = w.ships;
@@ -305,7 +390,12 @@ void Scene::draw_world(Renderer& r, const World& w, float ahead, unsigned) {
             r.star(b.pos, b.radius, int(&b - w.bodies().data()));
             r.puff(Puff::Glow, b.pos, {b.radius * 4.2f, 0}, b.radius * 4.2f, {0.10f, 0.034f, 0.009f, 1});
         } else {
-            r.black_hole(b.pos, b.radius, feast_);
+            r.black_hole(b.pos, b.radius, b.owner >= 0 ? 0.5f : feast_);
+            if (b.owner >= 0) // a violet rim tells it from the one in the middle
+                for (int i = 0; i < 28; ++i) {
+                    const Vec2 out = polar(kTau * float(i) / 28 + clock_ * 2);
+                    r.puff(Puff::Glow, b.pos + out * (b.radius * 1.5f), perp(out) * (b.radius * 0.3f), 2.5f, render::bright(special_colour(Special::Singularity), 0.9f + 0.7f * std::sin(float(i) * 0.9f)));
+                }
         }
     }
     for (const Comet& k : w.comets) r.rock(k, k.pos + k.vel * dt, k.angle + k.spin * dt);
@@ -325,12 +415,35 @@ void Scene::draw_world(Renderer& r, const World& w, float ahead, unsigned) {
     }
     for (const Pack& p : w.packs) {
         if (p.life < 3 && std::fmod(p.life, 0.3f) < 0.12f) continue; // about to vanish
+        if (const Special kind = special_in(p.kind); kind != Special::None) { // hard to overlook
+            const Colour c = special_colour(kind);
+            const float beat = 0.5f + 0.5f * std::sin(clock_ * 4);
+            const Vec2 at = p.pos + p.vel * dt;
+            r.sprite(render::kSingularity + int(kind) - 1, at, 0.15f * std::sin(clock_ * 1.1f + float(p.id)), c, {0, 0, 2.6f + beat, 0}, {1.2f, 1.2f});
+            r.light(at, 60, render::bright(c, 1.6f + 0.8f * beat));
+            r.puff(Puff::Glow, at, {52, 0}, 52, render::bright(c, 0.22f + 0.14f * beat));
+            for (int i = 0; i < 3; ++i) { const Vec2 out = polar(clock_ * 1.7f + kTau * float(i) / 3); r.puff(Puff::Glow, at + out * 21, perp(out) * 8, 2.0f, render::bright(c, 1.4f)); }
+            continue;
+        }
         const bool ammo = p.kind == PackKind::Ammo;
         const Colour c = ammo ? kAmmoAmber : kRepairGreen;
         const float breathe = 0.8f + 0.2f * std::sin(clock_ * 5);
         r.sprite(ammo ? render::kAmmo : render::kRepair, p.pos + p.vel * dt, 0.12f * std::sin(clock_ * 1.3f + float(p.id)), c, {0, 0, 2.6f * breathe, 0});
         r.light(p.pos, 26, render::bright(c, 0.9f * breathe));
         r.puff(Puff::Glow, p.pos, {30, 0}, 30, render::bright(c, 0.16f * breathe));
+    }
+    for (const Seed& s : w.seeds) {
+        if (s.age >= tune::kSeedFuse) continue;
+        const Vec2 at = s.pos + s.vel * dt;
+        const Colour c = special_colour(Special::Singularity);
+        r.light(at, 50, render::bright(c, 2));
+        r.puff(Puff::Glow, at, {30, 0}, 30, render::bright(c, 0.6f));
+        r.puff(Puff::Glow, at, {9 + 2 * std::sin(clock_ * 40), 0}, 9, render::bright(c, 4));
+    }
+    for (const Ray& k : rays_) {
+        const float left = k.left / 0.4f;
+        streak(r, k.from, k.way, 3 + 9 * left, render::bright(special_colour(Special::Lance), 1.8f * left));
+        streak(r, k.from, k.way, 1 + 2.5f * left, render::bright({1, 0.85f, 0.9f, 1}, 5 * left * left));
     }
     for (const Mine& m : w.mines) {
         const float lit = fuse_blink(m.age);
@@ -348,6 +461,37 @@ void Scene::draw_world(Renderer& r, const World& w, float ahead, unsigned) {
         const bool boosting = s.boost_left > 0;
         const float t = s.turning * (0.35f + 0.65f * s.steer), squeeze = std::cos(0.60f * t);
         draw_hull(r, s, pos, angle, {1, 1}, 0);
+        if (s.special != Special::None) { // everybody can see that it carries something, and what
+            const Colour c = special_colour(s.special);
+            const Vec2 at = pos + polar(clock_ * 2.6f, 21);
+            r.puff(Puff::Glow, at, {4.5f, 0}, 4.5f, render::bright(c, 3));
+            r.light(at, 18, render::bright(c, 1));
+            if (s.charge > 0 && s.special == Special::Lance) {
+                const float k = 1 - s.charge / tune::kLanceCharge;
+                const Vec2 tip = pos + turn.to_world({22 * kS, 0});
+                r.light(tip, 30 + 50 * k, render::bright(c, 1 + 4 * k));
+                r.puff(Puff::Glow, tip, {5 + 15 * k, 0}, 5 + 15 * k, render::bright(c, 1 + 3 * k));
+                streak(r, tip, polar(angle, walls_ ? 500.0f : tune::kLanceReach), 1.3f, render::bright(c, 0.15f + 0.45f * k)); // where it will go
+            }
+            if (s.charge > 0 && s.special == Special::Tamer)
+                for (const Comet& k : w.comets) {
+                    if (k.id != s.grip) continue;
+                    for (float phase : {0.0f, 2.1f, 4.2f}) streak(r, pos, w.to(pos, k.pos + k.vel * dt), 2, render::bright(c, 1.1f), phase + 0.01f);
+                    r.puff(Puff::Glow, k.pos, {k.reach * 1.4f, 0}, k.reach * 1.4f, render::bright(c, 0.5f));
+                    r.light(k.pos, k.reach + 30, render::bright(c, 1.5f));
+                }
+        }
+        if (s.shield > 0) {
+            const float left = std::min(1.0f, s.shield / Ship::full_shield()), hit = shield_hit_[size_t(s.id)], strength = 0.45f + 0.55f * left + 1.6f * hit;
+            r.light(pos, 38, render::bright(kRepairGreen, 1.0f * strength));
+            r.puff(Puff::Glow, pos, {kShieldRadius * 1.5f, 0}, kShieldRadius * 1.5f, render::bright(kRepairGreen, 0.30f * strength));
+            constexpr int kFacets = 48; // an unbroken skin, with light wandering round it in two waves
+            for (int i = 0; i < kFacets; ++i) {
+                const float a = kTau * float(i) / kFacets, wave = std::max(0.0f, 0.5f * std::sin(2 * a + clock_ * 2.3f) + 0.5f * std::sin(3 * a - clock_ * 3.7f + float(s.id)));
+                const Vec2 out = polar(a);
+                r.puff(Puff::Glow, pos + out * kShieldRadius, perp(out) * 7.0f, 2.2f + 3.0f * wave, render::bright(render::mix(kRepairGreen, {0.8f, 1, 0.9f, 1}, 0.5f * wave), (0.30f + 1.1f * wave) * strength));
+            }
+        }
         // Steering jets: the nose is pushed one way, the tail the other. Reverse jets blow forwards.
         auto jet = [&](Vec2 from, Vec2 along, float strength) {
             const float l = (2.5f + 4 * strength) * (0.92f + 0.12f * std::sin(clock_ * 71 + from.x + from.y));
@@ -417,6 +561,21 @@ void Scene::draw_world(Renderer& r, const World& w, float ahead, unsigned) {
     }
 }
 
+void Scene::streak(Renderer& r, Vec2 from, Vec2 way, float width, Colour c, float wobble) {
+    const float l = len(way);
+    const int n = 1 + int(l / 24);
+    const Vec2 f = unit(way), side = perp(f);
+    auto at = [&](int i) { // a wobbling line is a rope that sways between fixed ends
+        const float t = float(i) / float(n);
+        return f * (l * t) + side * (wobble > 0 ? 9 * std::sin(t * 13 - clock_ * 21 + wobble) * std::sin(kPi * t) : 0.0f);
+    };
+    for (int i = 0; i < n; ++i) {
+        const Vec2 a = at(i), b = at(i + 1), mid = fold(from + (a + b) * 0.5f);
+        if (walls_ && (std::abs(mid.x) > kArenaW / 2 || std::abs(mid.y) > kArenaH / 2)) break;
+        r.puff(Puff::Glow, mid, (b - a) * 1.1f, width, c);
+    }
+}
+
 void Scene::draw_hull(Renderer& r, const Ship& s, Vec2 pos, float angle, Vec2 stretch, float heat) {
     const Rot turn(angle);
     const Colour paint = team_colour(s.team), accent = trim(s);
@@ -455,6 +614,11 @@ void Scene::draw_hull(Renderer& r, const Ship& s, Vec2 pos, float angle, Vec2 st
         }
         if (fire && heat <= 0) r.light(pos + turn.to_world(module_specs()[int(m)].centre), 15, render::bright(kFire, 1.0f + 0.5f * std::sin(clock_ * 31 + float(int(m)))));
     }
+    if (s.guns > 1)
+        for (int g = 0; g < s.guns; ++g) { // barrels along the nose
+            const float off = float(g) - 0.5f * float(s.guns - 1);
+            r.sprite(render::kMissile, pos + turn.to_world(Vec2{(13.0f - 3 * std::abs(off)) * stretch.x, 2.8f * off * stretch.y * squeeze} * kS), angle + off * tune::kGunFan, render::mix(accent, {1, 1, 1, 1}, 0.4f), {0.5f * heat, heat, 0.4f, 0}, Vec2{stretch.x * 1.1f, stretch.y * 0.6f}, roll);
+        }
     for (int side = 0; side < 2; ++side) // missiles you can see are missiles they have
         for (int i = 0; i < s.rack[side]; ++i)
             r.sprite(render::kMissile, pos + turn.to_world(Vec2{(-1.5f - 1.5f * float(i)) * stretch.x, (side ? -1.0f : 1.0f) * (13.0f + 2.6f * float(i)) * stretch.y * squeeze} * kS), angle, paint, {0.5f * heat, heat, 0, 0}, stretch * 0.95f, roll);
@@ -620,15 +784,18 @@ void Scene::draw_hud(Renderer& r, const Match& m, unsigned locals) {
             r.text(x + 64, y, label, 7.5f, dim);
             for (int q = 0; q < max; ++q) r.box(x + 116 + float(q) * 13, y - 0.5f, 9.5f, 8.5f, q < have ? on : empty, 2);
         };
-        pips(33, "MISSILE", s.missiles(), 2 * tune::kMissilesPerPylon, {1, 0.52f, 0.32f, 1});
-        pips(46, "MINE", s.mines, tune::kMaxMines, {1, 0.78f, 0.25f, 1});
-        pips(59, "FLARE", s.flares, tune::kMaxFlares, {1, 0.95f, 0.72f, 1});
+        if (s.shield > 0) r.ring(x + 32, 59, 30, 2.5f, kRepairGreen, std::min(1.0f, s.shield / Ship::full_shield()));
+        pips(27, "GUNS", s.guns, tune::kMaxGuns, {1, 0.72f, 0.40f, 1});
+        pips(37, "MISSILE", s.missiles(), 2 * tune::kMissilesPerPylon, {1, 0.52f, 0.32f, 1});
+        pips(47, "MINE", s.mines, tune::kMaxMines, {1, 0.78f, 0.25f, 1});
+        pips(57, "FLARE", s.flares, tune::kMaxFlares, {1, 0.95f, 0.72f, 1});
         auto bar = [&](float y, float share, Colour c) {
             r.box(x + 64, y, 102, 5, empty, 2.5f);
             if (share > 0.03f) r.box(x + 64, y, 102 * std::min(share, 1.0f), 5, c, 2.5f);
         };
-        bar(73, s.heat, s.overheated && std::fmod(clock_, 0.3f) < 0.15f ? white : render::mix({1, 0.62f, 0.2f, 1}, {1, 0.15f, 0.08f, 1}, s.heat));
-        bar(81, 1 - s.boost_wait / tune::kBoostCooldown, s.boost_wait <= 0 ? Colour{0.45f, 0.75f, 1, 1} : Colour{0.22f, 0.36f, 0.55f, 1});
+        bar(68, s.heat, s.overheated && std::fmod(clock_, 0.3f) < 0.15f ? white : render::mix({1, 0.62f, 0.2f, 1}, {1, 0.15f, 0.08f, 1}, s.heat));
+        if (s.special != Special::None) r.text(x + 64, 81, kSpecialName[size_t(s.special)], 8.5f, special_colour(s.special));
+        bar(74.5f, 1 - s.boost_wait / tune::kBoostCooldown, s.boost_wait <= 0 ? Colour{0.45f, 0.75f, 1, 1} : Colour{0.22f, 0.36f, 0.55f, 1});
     }
     char buf[64];
     const int left = int(std::ceil(m.time_left()));
@@ -673,6 +840,8 @@ void pose_gallery(Match& m) {
         s.boost_left = i == 2 ? 0.5f : 0.0f;
         s.heat = 0.13f * float(i);
         s.boost_wait = 0.4f * float(i);
+        s.guns = i < 4 ? i + 1 : 1;
+        s.shield = i < 4 ? Ship::full_shield() * (1 - 0.25f * float(i)) : 0;
         s.rack = {i < 4 ? 2 : 0, 2 - i / 4};
     }
     for (int i = 0; i < 10; ++i) {
@@ -686,6 +855,15 @@ void pose_gallery(Match& m) {
     w.mines.push_back({1, 1, {-560, -240}, {}, 0.72f});
     w.packs.push_back({2, PackKind::Repair, {-300, -150}, {}, 9});
     w.packs.push_back({3, PackKind::Ammo, {-240, -150}, {}, 9});
+    for (int i = 0; i < 4; ++i) w.packs.push_back({30 + i, PackKind(int(PackKind::Singularity) + i), {-740 + 60 * float(i), -120}, {}, 9});
+    for (int i = 0; i < 4; ++i) w.ships[size_t(i)].special = Special(i + 1);
+    w.ships[1].charge = 0.35f;
+    w.ships[2].charge = 0.3f;
+    w.ships[2].grip = 5004;
+    w.ships[5].stun = 1;
+    w.seeds.push_back({40, 0, {130, -60}, {}, 0.5f});
+    w.seeds.push_back({41, 0, {-30, -20}, {}, tune::kSeedFuse + 1.5f});
+    w.set_ticks(w.ticks());
     w.flares.push_back({4, 0, {330, -210}, {30, 10}, 2});
     for (int i = 0; i < 3; ++i) {
         Missile k;
@@ -701,6 +879,7 @@ void pose_gallery(Match& m) {
     for (int i = 0; i < kModules; ++i) w.debris.push_back({900 + i, Module(i), i % 8, {-300 + 50 * float(i), -350}, {12, 6}, float(i), 1, 4 + float(i) * 0.5f, i % 4 == 0, false});
     w.events.clear();
     w.events.push_back({EventType::Blast, {650, -330}, {}, 60, -1, 0}); // straddles two edges
+    w.events.push_back({EventType::Beam, {250, -290}, {-420, 40}, 0, -1, 0});
     w.events.push_back({EventType::CometBreak, {-60, -170}, {}, 34, -1, 2});
 }
 

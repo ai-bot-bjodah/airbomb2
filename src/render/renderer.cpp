@@ -188,8 +188,7 @@ void Renderer::star(Vec2 pos, float radius, int which) {
 }
 
 void Renderer::black_hole(Vec2 pos, float radius, float flare) {
-    hole_ = pos;
-    hole_radius_ = radius;
+    if (radius > hole_radius_) { hole_ = pos; hole_radius_ = radius; } // only one can bend the light
     copies(walls_, pos, radius * 4.2f, [&](Vec2 p) { push(bodies_, {p.x, p.y, radius, 1 + flare}); push(covers_, {p.x, p.y, radius, 9}); });
 }
 

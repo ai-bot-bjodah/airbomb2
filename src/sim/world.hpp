@@ -22,6 +22,8 @@ struct Body { // something heavy in the middle
     Vec2 pos, vel;
     float radius = 0, mu = 0;
     bool hot = false;
+    int owner = -1; // who opened it, if it is a singularity
+    float reach = tune::kGravityReach;
 };
 
 struct Bullet { Vec2 pos, vel; float life = 0; int owner = -1; };
@@ -42,12 +44,16 @@ struct Debris {
     float angle = 0, spin = 0, life = 0;
     bool burning = false, spent = false;
 };
-enum class PackKind : uint8_t { Repair, Ammo };
+struct Seed { int id = 0, owner = -1; Vec2 pos, vel; float age = 0; }; // of a singularity: flying until kSeedFuse, open afterwards
+enum class PackKind : uint8_t { Repair, Ammo, Singularity, Lance, Tamer, Emp };
+constexpr int kPackKinds = 6;
+constexpr Special special_in(PackKind k) { return k < PackKind::Singularity ? Special::None : Special(int(k) - 1); }
 struct Pack { int id = 0; PackKind kind{}; Vec2 pos, vel; float life = 0; };
 
 enum class EventType : uint8_t {
     Shot, Hit, Blast, ModuleLost, ShipLost, CometHit, CometBreak, MissileLaunch, MineDrop, FlareDrop,
-    Boost, Ignite, Swallowed, Ram, Overheat, PackDrop, PackTaken
+    Boost, Ignite, Swallowed, Ram, Overheat, PackDrop, PackTaken,
+    SeedLaunch, WellOpen, Charge, Beam, Throw, Emp // Beam: vel is how far it reaches
 };
 struct Event { // for effects and sound only; the simulation never reads these back
     EventType type;
@@ -94,8 +100,13 @@ public:
     bool can_hurt(int by, const Ship& s) const; // by: ship slot, or -1 for the environment
     float clearance(Vec2 at) const; // distance to the nearest ship or central body
 
-    // Deals damage at a module, as a hit from `by` (-1 for the environment).
-    void damage(Ship& s, Module m, float amount, int by);
+    // Whether a rock on this course reaches a ship within the given time, should the ship coast on or stay where it is.
+    bool rock_due(Vec2 pos, Vec2 vel, float reach, bool ice, const Ship& s, float seconds) const;
+    // The same for a ship about to appear at rest, and all the rocks there are.
+    bool rocks_due(Vec2 at, float seconds) const;
+
+    // Deals damage at a module, as a hit from `by` (-1 for the environment). A shield takes what comes from outside.
+    void damage(Ship& s, Module m, float amount, int by, bool inside = false);
     void blast(Vec2 at, float radius, float amount, int by);
 
     std::array<Ship, kMaxShips> ships;
@@ -103,6 +114,7 @@ public:
     std::vector<Missile> missiles;
     std::vector<Mine> mines;
     std::vector<Flare> flares;
+    std::vector<Seed> seeds;
     std::vector<Debris> debris;
     std::vector<Comet> comets; // and meteors
     std::vector<Pack> packs;
@@ -121,6 +133,15 @@ private:
     void weapons(Ship& s, const Input& in);
     void update_lock(Ship& s, bool held);
     void launch(Ship& s, int target);
+    void specials(Ship& s, bool held);
+    void fire_lance(Ship& s);
+    void hurl(Ship& s, Comet& c);
+    void discharge(Ship& s);
+    void move_seeds();
+    Comet* rock_to_grip(const Ship& s);
+    std::optional<Vec2> in_sight(const Ship& s, const Ship& t) const; // way to a target inside the seeker cone
+    bool clear_line(Vec2 from, Vec2 line) const;
+    template <class F> void each_way(Vec2 a, Vec2 b, F f) const;      // all straight ways, also the longer ones across the edges
     void move_packs();
     void burn(Ship& s);
     void detach(Ship& s, Module m, int by);
@@ -137,7 +158,7 @@ private:
     Vec2 bounced(Vec2 pos, Vec2& vel, float radius) const;
     Vec2 mount(const Ship& s, Vec2 local) const { return inside(s.pos + Rot(s.angle).to_world(local)); } // where weapons come out
     float wall_ahead(Vec2 from, Vec2 motion) const; // share of the motion until a wall, or 2
-    void hurt_comet(Comet& c, float amount, Vec2 at);
+    void hurt_comet(Comet& c, float amount, Vec2 at, bool drops = true);
     void break_comet(Comet& c, float overkill, bool drops = true);
     void swallow(Vec2 pos, Vec2 vel, float size, int ship = -1); // tells whether a star or a black hole did it
     void run_blasts();
@@ -145,7 +166,8 @@ private:
     const Body* body_at(Vec2 p, float margin = 0) const;
     static bool own_doing(EventType t) {
         return t == EventType::Shot || t == EventType::MissileLaunch || t == EventType::MineDrop || t == EventType::FlareDrop ||
-               t == EventType::Boost || t == EventType::Overheat;
+               t == EventType::Boost || t == EventType::Overheat || t == EventType::SeedLaunch || t == EventType::Charge ||
+               t == EventType::Beam || t == EventType::Throw || t == EventType::Emp;
     }
     void emit(EventType t, Vec2 pos, Vec2 vel = {}, float size = 0, int ship = -1, int detail = 0) {
         if (forecast_ && !(ship == pilot_ && own_doing(t))) return;
@@ -158,7 +180,7 @@ private:
     uint32_t ticks_ = 0;
     bool forecast_ = false;
     int pilot_ = -1;
-    std::array<Body, 2> bodies_{};
+    std::array<Body, 2 + tune::kMaxWells> bodies_{};
     int body_count_ = 0;
     int next_id_ = 1;
     float comet_timer_ = 0;

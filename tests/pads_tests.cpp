@@ -19,8 +19,18 @@ static std::vector<Pads::Press> pump(Pads& p) {
     return v;
 }
 
+struct Felt { int times = 0; Uint16 heavy = 0, light = 0; } felt[8];
+static int plugged = 0;
+
 static SDL_Joystick* plug(int resting = 0) {
-    SDL_Joystick* j = SDL_JoystickOpen(SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_GAMECONTROLLER, SDL_CONTROLLER_AXIS_MAX, SDL_CONTROLLER_BUTTON_MAX, 0));
+    SDL_VirtualJoystickDesc d{};
+    d.version = SDL_VIRTUAL_JOYSTICK_DESC_VERSION;
+    d.type = SDL_JOYSTICK_TYPE_GAMECONTROLLER;
+    d.naxes = SDL_CONTROLLER_AXIS_MAX;
+    d.nbuttons = SDL_CONTROLLER_BUTTON_MAX;
+    d.userdata = &felt[plugged++ % 8];
+    d.Rumble = [](void* to, Uint16 heavy, Uint16 light) { auto& f = *static_cast<Felt*>(to); if (heavy || light) ++f.times; f.heavy = heavy; f.light = light; return 0; };
+    SDL_Joystick* j = SDL_JoystickOpen(SDL_JoystickAttachVirtualEx(&d));
     if (!j) { std::printf("no virtual controllers: %s\n", SDL_GetError()); std::exit(77); }
     SDL_JoystickSetVirtualAxis(j, SDL_CONTROLLER_AXIS_TRIGGERLEFT, -32768); // released
     SDL_JoystickSetVirtualAxis(j, SDL_CONTROLLER_AXIS_TRIGGERRIGHT, -32768);
@@ -74,6 +84,43 @@ int main(int, char**) {
     stick(-16384); // half way turns at less than half the rate
     CHECK(p.read(0).turn > 0.15f && p.read(0).turn < 0.4f);
     stick(0);
+
+    SDL_JoystickSetVirtualButton(a, SDL_CONTROLLER_BUTTON_LEFTSHOULDER, 1);
+    pump(p);
+    CHECK(p.read(0).special && !p.read(0).boost && !p.read(1).special);
+    SDL_JoystickSetVirtualButton(a, SDL_CONTROLLER_BUTTON_LEFTSHOULDER, 0);
+    pump(p);
+
+    p.shake(1, {0.9f, 400}); // each player feels their own
+    CHECK(felt[1].times == 1 && felt[1].heavy > 40000 && felt[0].times == 0);
+    p.shake(1, {0.3f, 90}); // a small one does not end a big one
+    CHECK(felt[1].times == 1);
+    p.shake(0, {0.3f, 90});
+    CHECK(felt[0].times == 1 && felt[0].heavy < 5000 && felt[0].light > 15000);
+    SDL_Delay(120);
+    pump(p);
+    CHECK(felt[0].light == 0 && felt[1].light > 0); // over, and still going
+    {
+        using namespace sim;
+        WorldConfig cfg;
+        cfg.centre = Centre::Star;
+        cfg.comets = 0;
+        World w(cfg);
+        w.spawn_ship(0, 0, {-500, 0}, 0);
+        w.spawn_ship(1, 1, {500, 0}, 0);
+        client::Knocks k;
+        CHECK(k.tick(w)[0].power == 0);
+        w.damage(w.ships[0], Module::Core, 1, 1);
+        const float small = k.tick(w)[0].power;
+        w.damage(w.ships[0], Module::Core, 6, 1);
+        const auto big = k.tick(w);
+        CHECK(small > 0 && big[0].power > small && big[1].power == 0);
+        w.ships[1].pos = {30, 0};
+        w.step({});
+        const auto sunk = k.tick(w)[1];
+        CHECK(sunk.power == 1 && sunk.ms > 1000);
+        CHECK(k.tick(w)[0].power == 0);
+    }
 
     unplug(a); // player 1 drops out; player 2 stays player 2
     pump(p);

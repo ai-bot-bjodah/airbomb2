@@ -172,6 +172,77 @@ static void play(const char* what, int delay, int jitter, bool stalls, double mo
     CHECK(!a.dropped && !b.dropped);
 }
 
+static void specials_online() {
+    // What the server's world holds must arrive whole, for the pilot and for everybody else.
+    MatchConfig cfg;
+    cfg.world.centre = Centre::Star;
+    Match m(cfg);
+    m.add("a", false);
+    m.add("b", false);
+    m.start();
+    while (m.phase() == Phase::Intro) m.step({});
+    World& w = m.world();
+    w.ships[0].special = Special::Lance;
+    w.ships[0].charge = 0.5f;
+    w.ships[0].special_held = true;
+    w.ships[1].special = Special::Tamer;
+    w.ships[1].grip = 77;
+    w.ships[1].stun = 1.25f;
+    w.seeds.push_back({5, 1, {200, 100}, {30, 0}, 1.9f});
+    w.packs.push_back({6, PackKind::Emp, {0, 200}, {}, 9});
+    Comet c = Comet::make(Rock::Meteor, {-300, 200}, {400, 0}, 25, 3);
+    c.id = c.family = 77;
+    c.age = 9;
+    c.thrower = 1;
+    c.thrown = 2;
+    w.comets.push_back(c);
+    std::vector<Event> none;
+    for (int pilot : {0, 1}) {
+        Encoder e;
+        const std::string sent = e.encode(m, pilot, 1, none);
+        Reader r(sent);
+        r.u8();
+        Snapshot s;
+        Decoder d;
+        CHECK(d.decode(r, m.seats(), s));
+        CHECK(s.ships[0].special == Special::Lance && std::abs(s.ships[0].charge - 0.5f) < 0.01f && s.ships[0].special_held);
+        CHECK(s.ships[1].special == Special::Tamer && s.ships[1].grip == 77 && std::abs(s.ships[1].stun - 1.25f) < 0.01f);
+        CHECK(s.seeds.size() == 1 && s.seeds[0].owner == 1 && std::abs(s.seeds[0].age - 1.9f) < 0.01f);
+        CHECK(s.packs.back().kind == PackKind::Emp && s.comets.back().thrower == 1 && std::abs(s.comets.back().thrown - 2) < 0.2f);
+    }
+    Input in;
+    in.special = true;
+    CHECK(as_sent(in).special && !as_sent({}).special);
+
+    Net n; // and a press travels to the server and back
+    auto& a = n.add("A", 3, 1);
+    n.run(60);
+    a.remote.create();
+    n.run(30);
+    RoomConfig room = a.remote.room.config;
+    room.bots = 7;
+    room.rule = Rule::Timed;
+    room.comets = 3;
+    a.remote.configure(room);
+    n.run(20);
+    a.remote.start();
+    n.run(100);
+    Bot pilot(Skill::Hard, 4);
+    int seen[6] = {}, wells = 0;
+    a.remote.quality = {};
+    n.run(60 * 200, [&] {
+        if (a.remote.pilot() < 0) return;
+        const World& now = a.remote.match().world();
+        a.keys = pilot.think(now, a.remote.pilot());
+        for (auto& e : now.events) if (e.type >= EventType::SeedLaunch) ++seen[int(e.type) - int(EventType::SeedLaunch)];
+        wells += now.config().centre == Centre::Empty && !now.bodies().empty();
+    });
+    std::printf("  seen from a client: %d seeds, %d opened, %d charges, %d beams, %d throws, %d EMPs; own ship corrected by %.2f units\n", seen[0], seen[1], seen[2], seen[3], seen[4], seen[5],
+                a.remote.quality.corrected / double(a.remote.quality.snapshots));
+    CHECK(seen[0] + seen[2] + seen[5] > 3);
+    CHECK(a.remote.quality.corrected / double(a.remote.quality.snapshots) < 1.5);
+}
+
 static void good_and_bad_lines() {
     play("no delay", 0, 0, false, 0.6);
     play("100 ms, 20 ms jitter", 3, 1, false, 1.5);
@@ -343,7 +414,7 @@ static void load() {
 }
 
 int main(int argc, char** argv) { // names of tests to run; none for all
-    const std::pair<const char*, void (*)()> all[] = {{"lobby", lobby}, {"lines", good_and_bad_lines}, {"returning", coming_back},
+    const std::pair<const char*, void (*)()> all[] = {{"lobby", lobby}, {"lines", good_and_bad_lines}, {"returning", coming_back}, {"specials", specials_online},
                                                       {"match", whole_match}, {"garbage", garbage}, {"flooding", flooding}, {"load", load}};
     for (auto& [name, fn] : all) {
         bool wanted = argc < 2;

@@ -10,7 +10,7 @@ namespace audio {
 
 enum class Sfx : uint8_t {
     Shot, Hit, Launch, Blast, BigBlast, Tear, IceBreak, RockBreak, Ram, Flare, Mine, Boost, Ignite, Crush, Inferno,
-    PackAmmo, PackRepair, Overheat, LockTick, LockDone, Warning, Fuse, Alarm, Click, Count
+    PackAmmo, PackRepair, PackSpecial, Seed, Well, Charge, Beam, Throw, Emp, Overheat, LockTick, LockDone, Warning, Fuse, Alarm, Click, Count
 };
 
 struct Scene { // continuous sounds, updated by the game every frame

@@ -27,6 +27,8 @@ struct Comet { // comets and meteors
     Outline outline;      // convex, around the centre of mass, unrotated
     float radius = 0;     // of a disc with the same area
     float reach = 0;      // furthest corner
+    int thrower = -1;     // ship that hurled it, while `thrown` lasts
+    float thrown = 0;
     float tone = 0;       // slight difference in brightness, -1 .. 1
     uint32_t shape = 0;
     Vec2 grain;           // where in the surface texture it was cut from, so pieces keep their markings

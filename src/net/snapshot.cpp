@@ -12,7 +12,7 @@ constexpr float kSpinStep = 1 / 1024.0f, kTimeStep = 1 / 200.0f;
 template <class F> void own_floats(Ship& s, F f) {
     for (float* v : {&s.pos.x, &s.pos.y, &s.vel.x, &s.vel.y, &s.angle, &s.spin, &s.heat, &s.cannon_wait, &s.missile_wait, &s.mine_wait,
                      &s.flare_wait, &s.rack_reload[0], &s.rack_reload[1], &s.mine_reload, &s.flare_reload, &s.boost_left, &s.boost_wait,
-                     &s.aiming, &s.lock, &s.contact_wait, &s.turning})
+                     &s.aiming, &s.lock, &s.contact_wait, &s.turning, &s.charge, &s.stun})
         f(*v);
 }
 
@@ -89,7 +89,10 @@ std::string Encoder::encode(const Match& m, int pilot, uint32_t ack, std::vector
         w.sunit(in.turn);
         w.unit(in.thrust);
         w.unit(in.reverse);
-        w.u8(unsigned(s.overheated) << 1 | unsigned(s.aim_spent) << 2 | unsigned(s.burst) << 3);
+        w.u8(unsigned(s.overheated) << 1 | unsigned(s.aim_spent) << 2 | unsigned(s.burst) << 3 | unsigned(s.guns - 1) << 6);
+        w.unit(s.shield / Ship::full_shield());
+        w.u8(unsigned(s.special) | unsigned(s.special_held) << 3);
+        w.var(uint32_t(s.grip));
         w.u8(unsigned(s.last_hit_by + 1));
         if (i == pilot) {
             own_floats(s, [&](float& v) { w.f32(v); });
@@ -103,6 +106,8 @@ std::string Encoder::encode(const Match& m, int pilot, uint32_t ack, std::vector
             w.fixed(s.boost_left, kTimeStep);
             w.fixed(s.boost_wait, kTimeStep);
             w.sunit(s.turning);
+            w.fixed(s.charge, kTimeStep);
+            w.fixed(s.stun, kTimeStep);
         }
     }
 
@@ -120,6 +125,8 @@ std::string Encoder::encode(const Match& m, int pilot, uint32_t ack, std::vector
     for (const Mine& k : world.mines) { w.var(uint32_t(k.id)); w.u8(unsigned(k.owner)); w.pos(k.pos); w.vel(k.vel); w.fixed(k.age, kTimeStep); }
     w.var(uint32_t(world.flares.size()));
     for (const Flare& k : world.flares) { w.var(uint32_t(k.id)); w.u8(unsigned(k.owner)); w.pos(k.pos); w.vel(k.vel); w.fixed(k.life, kTimeStep); }
+    w.var(uint32_t(world.seeds.size()));
+    for (const Seed& k : world.seeds) { w.var(uint32_t(k.id)); w.u8(unsigned(k.owner)); w.pos(k.pos); w.vel(k.vel); w.fixed(k.age, kTimeStep); }
     w.var(uint32_t(world.packs.size()));
     for (const Pack& k : world.packs) { w.var(uint32_t(k.id)); w.u8(unsigned(k.kind)); w.pos(k.pos); w.vel(k.vel); w.fixed(k.life, kTimeStep); }
 
@@ -135,6 +142,7 @@ std::string Encoder::encode(const Match& m, int pilot, uint32_t ack, std::vector
         w.unit(1 - c.damage());
         w.unit(c.age / tune::kCometFadeIn);
         w.unit(c.apart / tune::kFamilyPeace);
+        w.u8(c.thrown > 0 ? unsigned(c.thrower + 1) | unsigned(std::ceil(c.thrown / tune::kThrowTime * 15)) << 4 : 0);
     }
     std::erase_if(rocks_, [&](int id) { return !present.count(id); });
 
@@ -209,6 +217,13 @@ bool Decoder::decode(Reader& r, const std::array<Seat, kMaxShips>& seats, Snapsh
         s.overheated = f & 2;
         s.aim_spent = f & 4;
         s.burst = std::min(int(f >> 3 & 7), tune::kBurstShots);
+        s.guns = 1 + int(f >> 6 & 3);
+        s.shield = r.unit() * Ship::full_shield();
+        const unsigned extra = r.u8();
+        if ((extra & 7) > unsigned(Special::Emp)) { r.fail(); break; }
+        s.special = Special(extra & 7);
+        s.special_held = extra & 8;
+        s.grip = int(r.var() & 0x3fffffff);
         s.last_hit_by = slot_or_none(r);
         if (i == out.pilot) {
             own_floats(s, [&](float& v) { v = r.f32(); });
@@ -223,6 +238,8 @@ bool Decoder::decode(Reader& r, const std::array<Seat, kMaxShips>& seats, Snapsh
             s.boost_left = r.fixed(kTimeStep);
             s.boost_wait = r.fixed(kTimeStep);
             s.turning = r.sunit();
+            s.charge = r.fixed(kTimeStep);
+            s.stun = r.fixed(kTimeStep);
         }
     }
 
@@ -244,8 +261,10 @@ bool Decoder::decode(Reader& r, const std::array<Seat, kMaxShips>& seats, Snapsh
     for (Mine& k : out.mines) { k.id = int(r.var() & 0x3fffffff); k.owner = owner(r.u8()); k.pos = r.pos(); k.vel = r.vel(); k.age = std::max(0.0f, r.fixed(kTimeStep)); }
     out.flares.resize(size_t(r.count(100)));
     for (Flare& k : out.flares) { k.id = int(r.var() & 0x3fffffff); k.owner = owner(r.u8()); k.pos = r.pos(); k.vel = r.vel(); k.life = r.fixed(kTimeStep); }
+    out.seeds.resize(size_t(r.count(60)));
+    for (Seed& k : out.seeds) { k.id = int(r.var() & 0x3fffffff); k.owner = owner(r.u8()); k.pos = r.pos(); k.vel = r.vel(); k.age = std::max(0.0f, r.fixed(kTimeStep)); }
     out.packs.resize(size_t(r.count(200)));
-    for (Pack& k : out.packs) { k.id = int(r.var() & 0x3fffffff); k.kind = PackKind(r.u8() & 1); k.pos = r.pos(); k.vel = r.vel(); k.life = r.fixed(kTimeStep); }
+    for (Pack& k : out.packs) { k.id = int(r.var() & 0x3fffffff); const unsigned kind = r.u8(); if (kind >= unsigned(kPackKinds)) { r.fail(); break; } k.kind = PackKind(kind); k.pos = r.pos(); k.vel = r.vel(); k.life = r.fixed(kTimeStep); }
 
     const int rocks = r.count(300);
     std::unordered_map<int, Comet> present;
@@ -263,6 +282,11 @@ bool Decoder::decode(Reader& r, const std::array<Seat, kMaxShips>& seats, Snapsh
         c.hp = std::max(r.unit(), 0.002f) * c.toughness();
         c.age = r.unit() * tune::kCometFadeIn;
         c.apart = r.unit() * tune::kFamilyPeace;
+        if (const unsigned flight = r.u8(); flight >> 4) {
+            c.thrower = int(flight & 15) - 1;
+            if (c.thrower < 0 || c.thrower >= kMaxShips) { r.fail(); break; }
+            c.thrown = float(flight >> 4) / 15 * tune::kThrowTime;
+        }
         out.comets.push_back(c);
     }
     if (r.ok()) rocks_ = std::move(present);
@@ -289,7 +313,7 @@ bool Decoder::decode(Reader& r, const std::array<Seat, kMaxShips>& seats, Snapsh
     out.events.resize(size_t(r.count(250)));
     for (Event& e : out.events) {
         const unsigned type = r.u8();
-        if (type > unsigned(EventType::PackTaken)) { r.fail(); break; }
+        if (type > unsigned(EventType::Emp)) { r.fail(); break; }
         e.type = EventType(type);
         e.pos = r.pos(); e.vel = r.vel();
         e.size = std::max(0.0f, r.fixed(1 / 64.0f));

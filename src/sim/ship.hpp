@@ -25,8 +25,10 @@ constexpr float kShipReach = 23 * tune::kShipScale; // no module extends further
 struct Input {
     float turn = 0;   // -1 right .. +1 left
     float thrust = 0, reverse = 0; // 0 .. 1
-    bool fire = false, missile = false, mine = false, flare = false, boost = false;
+    bool fire = false, missile = false, mine = false, flare = false, boost = false, special = false;
 };
+
+enum class Special : uint8_t { None, Singularity, Lance, Tamer, Emp };
 
 struct ModuleState {
     float hp = 0;
@@ -43,12 +45,19 @@ struct Ship {
 
     float heat = 0;
     bool overheated = false;
+    int guns = 1;  // 1 .. kMaxGuns
+    float shield = 0; // damage it still takes before the hull does
     int burst = 0; // shots still to come from the current trigger pull
     float cannon_wait = 0, missile_wait = 0, mine_wait = 0, flare_wait = 0;
     std::array<int, 2> rack{};
     std::array<float, 2> rack_reload{};
     int mines = 0, flares = 0;
     float mine_reload = 0, flare_reload = 0;
+    Special special = Special::None;
+    bool special_held = false; // the button; each press counts once
+    float charge = 0;          // seconds until the lance fires or the rock flies
+    int grip = 0;              // id of the rock being gripped
+    float stun = 0;            // seconds until the engines come back
     float boost_left = 0, boost_wait = 0;
     float aiming = 0;        // how long the missile button has been held
     bool aim_spent = false;  // this press has already launched a missile
@@ -68,8 +77,9 @@ struct Ship {
 
     void spawn(int id, int team, Vec2 pos, float angle);
     void refresh();
-    void repair();  // health pack: mends what is left and grows back one lost part
-    void restock(); // ammo pack
+    void repair();  // health pack: mends what is left and grows back one lost part; a sound ship gets a shield
+    void restock(); // ammo pack: also adds a gun
+    static float full_shield();
     bool has(Module m) const { return mod[int(m)].attached; }
     float health(Module m) const; // 0 .. 1
     float hull() const;           // share of total module health left

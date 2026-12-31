@@ -65,7 +65,8 @@ Bot::Danger Bot::look_ahead(const World& w, const Ship& s) const {
         // A heavy centre needs a wider berth than its size suggests, as gravity bends us inwards.
         check(b.pos, b.vel, b.radius * (b.hot ? kHeatZone : 1.6f) + 45, false, 1.9f);
     }
-    for (const Comet& c : w.comets) if (c.age > kCometFadeIn - 0.6f) check(c.pos, c.vel, c.reach + 26, true);
+    for (const Seed& k : w.seeds) if (k.age < kSeedFuse) check(k.pos, k.vel, 100, false);
+    for (const Comet& c : w.comets) if (c.age > kCometFadeIn - 0.6f && c.thrower != s.id) check(c.pos, c.vel, c.reach + 26, true);
     for (const Mine& m : w.mines) {
         // Out of the blast before the fuse runs out, or it hurts. Slower pilots notice later.
         if (!w.can_hurt(m.owner, s) || m.age < float(kTraits[int(skill_)].react) * kDt) continue;
@@ -143,8 +144,11 @@ Input Bot::think(const World& w, int self) {
     const Pack* wanted = nullptr;
     float pack_range = s.critical() ? 900.0f : 380.0f; // a wreck has nothing better to do
     for (const Pack& p : w.packs) {
-        const bool useful = p.kind == PackKind::Repair ? s.hull() < 0.75f : s.missiles() < 2;
-        float d = w.distance(s.pos, p.pos);
+        const bool repair = p.kind == PackKind::Repair, special = special_in(p.kind) != Special::None;
+        if (special && s.special != Special::None) continue; // one is enough
+        const bool needed = special || (repair ? s.hull() < 0.75f : s.missiles() < 2);
+        const bool useful = needed || (repair ? s.hull() >= kShieldFrom && s.shield < 0.5f * Ship::full_shield() : s.guns < kMaxGuns);
+        float d = w.distance(s.pos, p.pos) + (needed ? 0.0f : 100.0f);
         if (useful && d < pack_range && d / 150 < p.life) { pack_range = d; wanted = &p; }
     }
 
@@ -215,7 +219,7 @@ Input Bot::think(const World& w, int self) {
         if (s.missiles() < missiles_seen_ || aiming_ > 3) { // launched, or no luck this time
             aiming_ = 0;
             missile_wait_ = tr.missile_gap * rng_.range(0.7f, 1.4f);
-        } else if (aiming_ > 0 || (missile_wait_ <= 0 && s.missiles() > 0 && range > 150 && range < 680 && nose_off < kLockCone && clear)) {
+        } else if (aiming_ > 0 || (missile_wait_ <= 0 && s.missiles() > 0 && range > 150 && range < 850 && nose_off < kLockCone && clear)) {
             aiming_ += kDt;
             in.missile = true;
         } else if (missile_wait_ <= 0 && s.missiles() > 0 && range > 60 && range <= 150 && off < 0.08f && clear) {
@@ -231,6 +235,20 @@ Input Bot::think(const World& w, int self) {
                 mine_wait_ = tr.mine_gap * rng_.range(0.7f, 1.3f);
             }
         }
+    }
+    if (s.special == Special::Lance && s.charge > 0 && target_ >= 0) {
+        in.turn = face(s, r + closing * s.charge, 0); // hold it on them while it charges
+    } else if (s.special != Special::None && s.charge <= 0 && s.stun <= 0) {
+        const float off = std::abs(wrap_angle(heading(r) - s.angle));
+        bool now = false;
+        switch (s.special) {
+        case Special::Singularity: now = range > 230 && range < 430 && off < 0.2f; break;
+        case Special::Lance: now = range < 600 && off < 0.12f && clear_shot(w, s, s.forward(), range); break;
+        case Special::Tamer: now = range < 700 && off < kGripCone; break;
+        case Special::Emp: now = range < 230 || (threat && impact < 0.7f); break;
+        case Special::None: break;
+        }
+        in.special = now && rng_.chance(10 / float(tr.react) * kDt * 4); // better pilots seize the moment
     }
     missiles_seen_ = s.missiles();
     if (threat && impact < 0.9f && s.flares > 0 && threat->id != handled_missile_) {

@@ -309,7 +309,7 @@ void Hub::run(Room& room) {
         const bool standing = ticks_ % 60 == 0 && std::exchange(m->least, size_t(99)) > 2; // a queue that never empties only delays
         if (!m->inputs.empty() && (standing || m->inputs.size() > 7)) { // work off two, losing no key press
             const Input more = take();
-            now_in = {more.turn, more.thrust, more.reverse, now_in.fire || more.fire, more.missile, now_in.mine || more.mine, now_in.flare || more.flare, now_in.boost || more.boost};
+            now_in = {more.turn, more.thrust, more.reverse, now_in.fire || more.fire, more.missile, now_in.mine || more.mine, now_in.flare || more.flare, now_in.boost || more.boost, now_in.special || more.special};
         }
         m->last = now_in;
         in[size_t(m->slot)] = now_in;

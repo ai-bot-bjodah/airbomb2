@@ -112,6 +112,32 @@ void Synth::play(Sfx s, float gain, float pan) {
         start({.life = 0.9f, .gain = 0.24f, .f0 = 440, .f1 = 440, .tone = 1, .fm = 0.7f, .ratio = 3, .c0 = 5000, .c1 = 2000});
         start({.life = 1.2f, .gain = 0.2f, .f0 = 659, .f1 = 659, .tone = 1, .fm = 0.7f, .ratio = 3, .c0 = 5000, .c1 = 2000, .attack = 0.14f});
         break;
+    case Sfx::PackSpecial: // a rising chord
+        start({.life = 0.6f, .gain = 0.2f, .f0 = 392, .f1 = 392, .tone = 1, .fm = 1.4f, .ratio = 2, .c0 = 6000, .c1 = 2500});
+        start({.life = 0.9f, .gain = 0.2f, .f0 = 587, .f1 = 587, .tone = 1, .fm = 1.4f, .ratio = 2, .c0 = 6000, .c1 = 2500, .attack = 0.10f});
+        start({.life = 1.4f, .gain = 0.2f, .f0 = 988, .f1 = 988, .tone = 1, .fm = 1.4f, .ratio = 2, .c0 = 7000, .c1 = 2500, .attack = 0.22f});
+        break;
+    case Sfx::Seed:
+        start({.life = 1.0f, .gain = 0.4f, .f0 = 240, .f1 = 55, .tone = 1, .noise = 0.2f, .fm = 3, .ratio = 0.5f, .drive = 1, .c0 = 2400, .c1 = 400, .attack = 0.01f, .curve = 3});
+        break;
+    case Sfx::Well: // everything sinks towards it, for as long as it stays open
+        start({.life = 4.2f, .gain = 0.55f, .f0 = 75, .f1 = 28, .tone = 1, .noise = 0.25f, .fm = 2.5f, .ratio = 0.5f, .drive = 1.5f, .c0 = 700, .c1 = 120, .attack = 0.35f, .curve = 1.2f});
+        start({.life = 0.9f, .gain = 0.35f, .f0 = 900, .f1 = 60, .tone = 0.6f, .noise = 0.5f, .fm = 5, .ratio = 1.41f, .c0 = 6000, .c1 = 300, .curve = 4});
+        break;
+    case Sfx::Charge:
+        start({.life = 1.0f, .gain = 0.26f, .f0 = 170, .f1 = 1250, .tone = 1, .noise = 0.1f, .fm = 1.2f, .ratio = 1.5f, .c0 = 1500, .c1 = 7000, .attack = 0.25f, .curve = 0.8f});
+        break;
+    case Sfx::Beam:
+        start({.life = 0.9f, .gain = 0.6f, .f0 = 1400, .f1 = 70, .tone = 0.8f, .noise = 0.8f, .fm = 5, .ratio = 1.01f, .drive = 2, .c0 = 7500, .c1 = 300, .curve = 4});
+        start({.life = 1.4f, .gain = 0.45f, .f0 = 90, .f1 = 30, .tone = 1, .noise = 0.4f, .drive = 2, .c0 = 1500, .c1 = 90, .curve = 4});
+        break;
+    case Sfx::Throw:
+        start({.life = 0.9f, .gain = 0.6f, .f0 = 65, .f1 = 150, .tone = 0.8f, .noise = 0.9f, .drive = 1.5f, .c0 = 500, .c1 = 2400, .attack = 0.03f, .curve = 3});
+        break;
+    case Sfx::Emp:
+        start({.life = 1.2f, .gain = 0.45f, .f0 = 1800, .f1 = 45, .tone = 0.8f, .noise = 0.3f, .fm = 6, .ratio = 1.37f, .drive = 1, .c0 = 7500, .c1 = 200, .curve = 3.5f, .crackle = 70});
+        start({.life = 1.6f, .gain = 0.35f, .f0 = 110, .f1 = 40, .tone = 1, .fm = 2, .ratio = 0.5f, .c0 = 900, .c1 = 100, .curve = 3});
+        break;
     case Sfx::Overheat:
         start({.life = 0.6f, .gain = 0.26f, .f0 = 330, .f1 = 110, .tone = 0.6f, .noise = 0.6f, .fm = 2, .ratio = 1.01f, .c0 = 3000, .c1 = 600});
         break;
