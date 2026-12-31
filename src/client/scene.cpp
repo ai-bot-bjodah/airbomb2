@@ -482,14 +482,14 @@ void Scene::draw_world(Renderer& r, const World& w, float ahead, unsigned) {
                 }
         }
         if (s.shield > 0) {
-            const float left = std::min(1.0f, s.shield / Ship::full_shield()), hit = shield_hit_[size_t(s.id)], strength = 0.45f + 0.55f * left + 1.6f * hit;
-            r.light(pos, 38, render::bright(kRepairGreen, 1.0f * strength));
+            const float left = std::min(1.0f, s.shield / Ship::full_shield()), hit = shield_hit_[size_t(s.id)], strength = 0.22f + 0.23f * left + 1.6f * hit; // faint, until something hits it
+            r.light(pos, 38, render::bright(kRepairGreen, 0.7f * strength));
             r.puff(Puff::Glow, pos, {kShieldRadius * 1.5f, 0}, kShieldRadius * 1.5f, render::bright(kRepairGreen, 0.30f * strength));
             constexpr int kFacets = 48; // an unbroken skin, with light wandering round it in two waves
             for (int i = 0; i < kFacets; ++i) {
                 const float a = kTau * float(i) / kFacets, wave = std::max(0.0f, 0.5f * std::sin(2 * a + clock_ * 2.3f) + 0.5f * std::sin(3 * a - clock_ * 3.7f + float(s.id)));
                 const Vec2 out = polar(a);
-                r.puff(Puff::Glow, pos + out * kShieldRadius, perp(out) * 7.0f, 2.2f + 3.0f * wave, render::bright(render::mix(kRepairGreen, {0.8f, 1, 0.9f, 1}, 0.5f * wave), (0.30f + 1.1f * wave) * strength));
+                r.puff(Puff::Glow, pos + out * kShieldRadius, perp(out) * 7.0f, 1.6f + 1.4f * wave, render::bright(render::mix(kRepairGreen, {0.8f, 1, 0.9f, 1}, 0.5f * wave), (0.30f + 0.7f * wave) * strength));
             }
         }
         // Steering jets: the nose is pushed one way, the tail the other. Reverse jets blow forwards.

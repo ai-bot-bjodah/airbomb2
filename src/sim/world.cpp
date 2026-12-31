@@ -839,7 +839,7 @@ void World::break_comet(Comet& c, float overkill, bool drops) {
     c.hp = 0;
     emit(EventType::CometBreak, c.pos, c.vel, c.radius, -1, c.size() + (c.rock == Rock::Meteor ? 10 : 0));
     if (drops && rng_.chance(kSpecialChance)) {
-        packs.push_back({next_id_++, PackKind(int(PackKind::Singularity) + rng_.below(4)), c.pos, c.vel * 0.3f, kSpecialLife});
+        packs.push_back({next_id_++, PackKind(int(PackKind::Singularity) + std::min(rng_.below(3 + kEmpShare), 3)), c.pos, c.vel * 0.3f, kSpecialLife});
         emit(EventType::PackDrop, c.pos, c.vel, 1);
     } else if (drops && rng_.chance(kDropChance[c.size()])) {
         packs.push_back({next_id_++, rng_.chance(0.5f) ? PackKind::Repair : PackKind::Ammo, c.pos, c.vel * 0.5f, kPackLife});

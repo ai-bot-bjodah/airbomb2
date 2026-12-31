@@ -768,7 +768,10 @@ static void one_special_at_a_time() {
         for (auto& p : v.packs) if (special_in(p.kind) != Special::None) ++found[int(special_in(p.kind)) - 1];
     }
     std::printf("  %d %d %d %d special packs from %d rocks\n", found[0], found[1], found[2], found[3], rocks);
-    for (int n : found) CHECK(n > 15 && n < 70);
+    for (int i = 0; i < 4; ++i) {
+        const float expected = float(rocks) * tune::kSpecialChance / float(3 + tune::kEmpShare) * float(i == 3 ? tune::kEmpShare : 1);
+        CHECK(near(float(found[i]), expected, 0.35f * expected));
+    }
 }
 
 static void singularities() {

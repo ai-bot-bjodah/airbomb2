@@ -103,7 +103,8 @@ constexpr float kPackLife = 14, kPackReach = 12, kPackRepair = 0.5f; // share of
 constexpr float kShield = 0.5f, kShieldFrom = 0.95f; // a repair pack taken by a ship at least this healthy adds a shield worth so much of its health
 
 // Special weapons: rare, one at a time, used up by one shot.
-constexpr float kSpecialChance = 0.02f, kSpecialLife = 18; // per rock shot to pieces; seconds it floats about
+constexpr float kSpecialChance = 0.05f, kSpecialLife = 18; // per rock shot to pieces; seconds it floats about
+constexpr int kEmpShare = 2; // an EMP is this many times as common as each of the others
 // Singularity: a seed flies ahead, then opens into a black hole for a while. Close in, only a boost gets away.
 constexpr float kSeedSpeed = 330, kSeedFuse = 0.9f;
 constexpr float kWellTime = 4, kWellRise = 0.4f, kWellMu = 2.4e6f, kWellRadius = 17, kWellReach = 330;
